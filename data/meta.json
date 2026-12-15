@@ -1,0 +1,13 @@
+{
+  "source_url": "https://www.showa-bus.jp/wp-content/uploads/2026/03/3_14_kyudai_20260404.pdf",
+  "pdf_sha256": "bc1f9e619bb9a6614da38075944ce4e36d616d8feb15d12a5e7629f2332e7668",
+  "revision": "2026年4月4日改正",
+  "updated_at": "2026-12-16T04:24:46+09:00",
+  "stops_count": 41,
+  "trips_summary": {
+    "weekday.to_kyudai": 112,
+    "weekday.to_station": 115,
+    "holiday.to_kyudai": 64,
+    "holiday.to_station": 65
+  }
+}

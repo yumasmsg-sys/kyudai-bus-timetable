@@ -1,0 +1,330 @@
+[
+  {
+    "name": "九大学研都市駅",
+    "shortName": "九大学研都市駅",
+    "lat": 33.578085,
+    "lng": 130.259516,
+    "area": "station",
+    "coordSource": "fallback"
+  },
+  {
+    "name": "北原",
+    "shortName": "北原",
+    "lat": 33.5784,
+    "lng": 130.2546,
+    "area": "route",
+    "coordSource": "fallback"
+  },
+  {
+    "name": "山崎",
+    "shortName": "山崎",
+    "lat": 33.5791,
+    "lng": 130.2484,
+    "area": "route",
+    "coordSource": "fallback"
+  },
+  {
+    "name": "周船寺東口",
+    "shortName": "周船寺東口",
+    "lat": 33.5798,
+    "lng": 130.2427,
+    "area": "route",
+    "coordSource": "fallback"
+  },
+  {
+    "name": "周船寺",
+    "shortName": "周船寺",
+    "lat": 33.5806,
+    "lng": 130.2377,
+    "area": "route",
+    "coordSource": "fallback"
+  },
+  {
+    "name": "泉",
+    "shortName": "泉",
+    "lat": 33.5831,
+    "lng": 130.2323,
+    "area": "route",
+    "coordSource": "fallback"
+  },
+  {
+    "name": "富士見",
+    "shortName": "富士見",
+    "lat": 33.5858,
+    "lng": 130.2308,
+    "area": "route",
+    "coordSource": "fallback"
+  },
+  {
+    "name": "たろう保育園前",
+    "shortName": "たろう保育園前",
+    "lat": 33.588,
+    "lng": 130.2295,
+    "area": "route",
+    "coordSource": "fallback"
+  },
+  {
+    "name": "元岡農協前",
+    "shortName": "元岡農協前",
+    "lat": 33.5906,
+    "lng": 130.2279,
+    "area": "route",
+    "coordSource": "fallback"
+  },
+  {
+    "name": "舞鶴高校入口",
+    "shortName": "舞鶴高校入口",
+    "lat": 33.5813,
+    "lng": 130.2584,
+    "area": "route",
+    "coordSource": "fallback"
+  },
+  {
+    "name": "横浜西",
+    "shortName": "横浜西",
+    "lat": 33.5841,
+    "lng": 130.2557,
+    "area": "route",
+    "coordSource": "fallback"
+  },
+  {
+    "name": "工芸会ワークセンター",
+    "shortName": "工芸会ワークセンター",
+    "lat": 33.5861,
+    "lng": 130.2517,
+    "area": "route",
+    "coordSource": "fallback"
+  },
+  {
+    "name": "玄洋高校",
+    "shortName": "玄洋高校",
+    "lat": 33.588,
+    "lng": 130.2481,
+    "area": "route",
+    "coordSource": "fallback"
+  },
+  {
+    "name": "今出",
+    "shortName": "今出",
+    "lat": 33.5904,
+    "lng": 130.2435,
+    "area": "route",
+    "coordSource": "fallback"
+  },
+  {
+    "name": "ゲートウェイ",
+    "shortName": "ゲートウェイ",
+    "lat": 33.5821,
+    "lng": 130.2512,
+    "area": "route",
+    "coordSource": "fallback"
+  },
+  {
+    "name": "学園通",
+    "shortName": "学園通",
+    "lat": 33.5854,
+    "lng": 130.2464,
+    "area": "route",
+    "coordSource": "fallback"
+  },
+  {
+    "name": "元岡郵便局前",
+    "shortName": "元岡郵便局前",
+    "lat": 33.5919,
+    "lng": 130.24,
+    "area": "route",
+    "coordSource": "fallback"
+  },
+  {
+    "name": "元岡小学校前",
+    "shortName": "元岡小学校前",
+    "lat": 33.5924,
+    "lng": 130.2367,
+    "area": "route",
+    "coordSource": "fallback"
+  },
+  {
+    "name": "元岡",
+    "shortName": "元岡",
+    "lat": 33.5936,
+    "lng": 130.2335,
+    "area": "route",
+    "coordSource": "fallback"
+  },
+  {
+    "name": "山手",
+    "shortName": "山手",
+    "lat": 33.5944,
+    "lng": 130.2303,
+    "area": "route",
+    "coordSource": "fallback"
+  },
+  {
+    "name": "産学連携交流センター",
+    "shortName": "産学連携交流センター",
+    "lat": 33.5934,
+    "lng": 130.2266,
+    "area": "route",
+    "coordSource": "fallback"
+  },
+  {
+    "name": "西消防署元岡出張所前",
+    "shortName": "西消防署元岡出張所前",
+    "lat": 33.595,
+    "lng": 130.2254,
+    "area": "route",
+    "coordSource": "fallback"
+  },
+  {
+    "name": "九大センターゾーン入口",
+    "shortName": "センターゾーン入口",
+    "lat": 33.597913,
+    "lng": 130.224591,
+    "area": "campus",
+    "coordSource": "fallback"
+  },
+  {
+    "name": "九大東ゲート",
+    "shortName": "東ゲート",
+    "lat": 33.601358,
+    "lng": 130.229086,
+    "area": "campus",
+    "coordSource": "fallback"
+  },
+  {
+    "name": "九大イーストゾーン",
+    "shortName": "イーストゾーン",
+    "lat": 33.598572,
+    "lng": 130.228697,
+    "area": "campus",
+    "coordSource": "fallback"
+  },
+  {
+    "name": "九大中央図書館",
+    "shortName": "中央図書館",
+    "lat": 33.598248,
+    "lng": 130.225674,
+    "area": "campus",
+    "coordSource": "fallback"
+  },
+  {
+    "name": "九大ビッグオレンジ",
+    "shortName": "ビッグオレンジ",
+    "lat": 33.598224,
+    "lng": 130.223483,
+    "area": "campus",
+    "coordSource": "fallback"
+  },
+  {
+    "name": "九大理学部",
+    "shortName": "理学部",
+    "lat": 33.597466,
+    "lng": 130.219264,
+    "area": "campus",
+    "coordSource": "fallback"
+  },
+  {
+    "name": "九大工学部",
+    "shortName": "工学部",
+    "lat": 33.59643,
+    "lng": 130.216473,
+    "area": "campus",
+    "coordSource": "fallback"
+  },
+  {
+    "name": "九大農学部",
+    "shortName": "農学部",
+    "lat": 33.594379,
+    "lng": 130.213494,
+    "area": "campus",
+    "coordSource": "fallback"
+  },
+  {
+    "name": "九大船舶・航空実験棟",
+    "shortName": "船舶・航空実験棟",
+    "lat": 33.597473,
+    "lng": 130.211494,
+    "area": "campus",
+    "coordSource": "fallback"
+  },
+  {
+    "name": "九大総合グラウンド",
+    "shortName": "総合グラウンド",
+    "lat": 33.599412,
+    "lng": 130.210064,
+    "area": "campus",
+    "coordSource": "fallback"
+  },
+  {
+    "name": "伊都営業所",
+    "shortName": "伊都営業所",
+    "lat": 33.602982,
+    "lng": 130.210252,
+    "area": "campus",
+    "coordSource": "fallback"
+  },
+  {
+    "name": "桑原西",
+    "shortName": "桑原西",
+    "lat": 33.6008,
+    "lng": 130.2298,
+    "area": "route",
+    "coordSource": "fallback"
+  },
+  {
+    "name": "桑原公民館",
+    "shortName": "桑原公民館",
+    "lat": 33.6018,
+    "lng": 130.2315,
+    "area": "route",
+    "coordSource": "fallback"
+  },
+  {
+    "name": "桑原東",
+    "shortName": "桑原東",
+    "lat": 33.6025,
+    "lng": 130.2345,
+    "area": "route",
+    "coordSource": "fallback"
+  },
+  {
+    "name": "九大伊都協奏館",
+    "shortName": "伊都協奏館",
+    "lat": 33.60357,
+    "lng": 130.228335,
+    "area": "campus",
+    "coordSource": "fallback"
+  },
+  {
+    "name": "泊北口",
+    "shortName": "泊北口",
+    "lat": 33.602,
+    "lng": 130.2055,
+    "area": "route",
+    "coordSource": "fallback"
+  },
+  {
+    "name": "国際村前",
+    "shortName": "国際村前",
+    "lat": 33.6005,
+    "lng": 130.2015,
+    "area": "route",
+    "coordSource": "fallback"
+  },
+  {
+    "name": "仏青寮前",
+    "shortName": "仏青寮前",
+    "lat": 33.599,
+    "lng": 130.1975,
+    "area": "route",
+    "coordSource": "fallback"
+  },
+  {
+    "name": "一蘭の森（糸島）",
+    "shortName": "一蘭の森（糸島）",
+    "lat": 33.596,
+    "lng": 130.1846,
+    "area": "route",
+    "coordSource": "fallback"
+  }
+]
