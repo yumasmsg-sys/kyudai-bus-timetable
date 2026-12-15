@@ -8,12 +8,6 @@ export const CLASS_PERIODS = [
   { id: "p4", label: "4限", time: "14:50", min: 890 },
 ];
 
-export const CENTER_ZONE_STOPS = [
-  "九大ビッグオレンジ",
-  "九大中央図書館",
-  "九大センターゾーン入口",
-];
-
 const FREQUENT_STOPS = [
   "九大学研都市駅",
   "九大ビッグオレンジ",
@@ -53,11 +47,10 @@ const SHORT_VIA_MAP = {
 const DEFAULT_SETTINGS = {
   startupMode: "gps",
   defaultStop: "九大学研都市駅",
-  targetStop: "center_zone",
+  targetStop: "九大ビッグオレンジ",
   limit: 4,
   nextCount: 3,
   dayOverride: "auto",
-  theme: "system",
 };
 
 const state = {
@@ -218,24 +211,8 @@ function getTripIndex(dayType, dirKey) {
 /**
  * Resolve the target arrival stop & time for a single trip.
  */
-export function resolveTargetArrival(tripStopsMap, targetStopSetting = "center_zone") {
+export function resolveTargetArrival(tripStopsMap, targetStopSetting = "九大ビッグオレンジ") {
   if (!tripStopsMap) return null;
-
-  if (targetStopSetting === "center_zone") {
-    let best = null;
-    for (const candidate of CENTER_ZONE_STOPS) {
-      const hit = tripStopsMap.get(candidate);
-      if (hit && (!best || hit.min < best.min)) {
-        best = {
-          min: hit.min,
-          time: hit.time,
-          stopName: candidate,
-          shortStop: SHORT_STOP_MAP[candidate] || candidate,
-        };
-      }
-    }
-    return best;
-  }
 
   const hit = tripStopsMap.get(targetStopSetting);
   if (!hit) return null;
@@ -255,7 +232,7 @@ export function getPeriodDeparturesForStop(
   tripIndex,
   effectiveMinutes,
   periodMin,
-  targetStopSetting = "center_zone"
+  targetStopSetting = "九大ビッグオレンジ"
 ) {
   if (!Array.isArray(departures)) return { inTime: [], nextAfter: null };
 
@@ -318,6 +295,10 @@ function loadSettings() {
       if (parsed.startupMode === "favorites") {
         parsed.startupMode = "gps";
       }
+      if (parsed.targetStop === "center_zone") {
+        parsed.targetStop = "九大ビッグオレンジ";
+      }
+      delete parsed.theme;
       state.settings = { ...DEFAULT_SETTINGS, ...parsed };
     }
   } catch {
@@ -345,15 +326,6 @@ function loadSettings() {
 
 function saveSettings() {
   localStorage.setItem(STORAGE_KEY, JSON.stringify(state.settings));
-}
-
-function applyTheme() {
-  const root = document.documentElement;
-  if (state.settings.theme === "light" || state.settings.theme === "dark") {
-    root.setAttribute("data-theme", state.settings.theme);
-  } else {
-    root.removeAttribute("data-theme");
-  }
 }
 
 function getAnchorCoordinates() {
@@ -969,7 +941,6 @@ function populateSettingsDialog() {
   document.getElementById("setting-limit").value = String(state.settings.limit);
   document.getElementById("setting-next-count").value = String(state.settings.nextCount);
   document.getElementById("setting-day-override").value = state.settings.dayOverride;
-  document.getElementById("setting-theme").value = state.settings.theme;
 }
 
 function setupDialogLightDismissFallback(dialog) {
@@ -1088,9 +1059,7 @@ function bindEvents() {
       state.settings.limit = Number(document.getElementById("setting-limit").value);
       state.settings.nextCount = Number(document.getElementById("setting-next-count").value);
       state.settings.dayOverride = document.getElementById("setting-day-override").value;
-      state.settings.theme = document.getElementById("setting-theme").value;
       saveSettings();
-      applyTheme();
 
       if (state.settings.startupMode === "saved_stop") {
         state.anchor = `stop:${state.settings.defaultStop}`;
@@ -1124,7 +1093,6 @@ async function registerServiceWorker() {
 
 async function init() {
   loadSettings();
-  applyTheme();
   bindEvents();
   registerServiceWorker();
 

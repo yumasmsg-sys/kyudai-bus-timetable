@@ -1,4 +1,4 @@
-const CACHE_NAME = "kyudai-bus-v8";
+const CACHE_NAME = "kyudai-bus-v9";
 const STATIC_ASSETS = [
   "./",
   "./index.html",
