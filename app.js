@@ -1,12 +1,53 @@
-const STORAGE_KEY = "kyudai_bus_settings_v1";
+const STORAGE_KEY = "kyudai_bus_settings_v2";
 const FAVORITES_KEY = "kyudai_bus_favorites_v1";
 const LAST_GPS_KEY = "kyudai_bus_last_gps_v1";
+
+export const CLASS_PERIODS = [
+  { id: "p1", label: "1限", time: "8:40", min: 520 },
+  { id: "p2", label: "2限", time: "10:30", min: 630 },
+  { id: "p3", label: "3限", time: "13:00", min: 780 },
+  { id: "p4", label: "4限", time: "14:50", min: 890 },
+];
+
+export const CENTER_ZONE_STOPS = [
+  "九大ビッグオレンジ",
+  "九大中央図書館",
+  "九大センターゾーン入口",
+];
+
+const SHORT_STOP_MAP = {
+  "九大学研都市駅": "学研都市駅",
+  "九大ビッグオレンジ": "ビッグオレンジ",
+  "九大中央図書館": "中央図書館",
+  "九大センターゾーン入口": "センター入口",
+  "九大イーストゾーン": "イースト",
+  "九大東ゲート": "東ゲート",
+  "九大理学部": "理学部",
+  "九大工学部": "工学部",
+  "九大農学部": "農学部",
+};
+
+const SHORT_VIA_MAP = {
+  "1": "周船寺経由",
+  "1A": "周船寺・イースト経由",
+  "1H": "周船寺・学内通過",
+  "1C": "周船寺・入口止",
+  "2": "横浜西経由",
+  "2A": "横浜西・イースト経由",
+  "2M": "横浜西・元岡経由",
+  "3": "学園通（理系）",
+  "3快速": "学園通・快速",
+  "3C": "学園通・入口止",
+  "4": "学園通（文系）",
+};
 
 const DEFAULT_SETTINGS = {
   startupMode: "gps",
   defaultStop: "九大学研都市駅",
-  limit: 5,
+  targetStop: "center_zone",
+  limit: 4,
   nextCount: 3,
+  dayOverride: "auto",
   theme: "system",
 };
 
@@ -14,15 +55,20 @@ const state = {
   timetable: null,
   stops: [],
   stopsMap: new Map(),
+  tripIndexCache: new Map(),
   settings: { ...DEFAULT_SETTINGS },
   favorites: new Set(),
   gps: null,
   gpsError: "",
   gpsLoading: false,
   anchor: "gps",
-  dayOverride: "auto",
-  direction: "both",
+  travelMode: "to_kyudai",
+  travelModeManual: false,
+  selectedPeriod: null,
+  periodManual: false,
   searchQuery: "",
+  searchOpen: false,
+  expandedStops: new Set(),
 };
 
 export function haversineMeters(lat1, lng1, lat2, lng2) {
@@ -93,7 +139,6 @@ export function isJapaneseHoliday(date) {
   if ((m === 12 && d >= 30) || (m === 1 && d <= 3)) return true;
   if (isFixedOrRuleHoliday(date)) return true;
 
-  // Substitute holiday (振替休日): check preceding consecutive Sunday holidays
   const prev = new Date(date);
   for (let i = 1; i <= 4; i++) {
     prev.setDate(prev.getDate() - 1);
@@ -117,14 +162,133 @@ export function getServiceContext(now = new Date(), dayOverride = "auto") {
   return { dayType, effectiveMinutes, serviceDate };
 }
 
-export function findUpcomingDepartures(departures, effectiveMinutes, limit = 3) {
-  if (!Array.isArray(departures)) return { upcoming: [], firstBus: null };
+/**
+ * Determine which class period pill to auto-select from current time & day type.
+ * Returns "p1".."p4" on weekdays up to 14:50, or "none" after 14:50 / on holidays.
+ */
+export function selectDefaultPeriod(effectiveMinutes, dayType) {
+  if (dayType !== "weekday") return "none";
+  for (const p of CLASS_PERIODS) {
+    if (effectiveMinutes <= p.min) {
+      return p.id;
+    }
+  }
+  return "none";
+}
+
+/**
+ * Infer default travel mode from the nearest bus stop's area.
+ * Campus stops default to returning to the station; station/route stops default to going to campus.
+ */
+export function inferTravelMode(nearestStop) {
+  return nearestStop?.area === "campus" ? "to_station" : "to_kyudai";
+}
+
+/**
+ * Build a Map<tripId, Map<stopName, { min, time }>> for one direction of a day schedule.
+ */
+export function buildTripArrivalIndex(dirSchedule) {
+  const index = new Map();
+  const byStop = dirSchedule?.byStop || {};
+  for (const [stopName, deps] of Object.entries(byStop)) {
+    for (const dep of deps) {
+      let stopsMap = index.get(dep.tripId);
+      if (!stopsMap) {
+        stopsMap = new Map();
+        index.set(dep.tripId, stopsMap);
+      }
+      const prev = stopsMap.get(stopName);
+      if (!prev || dep.min < prev.min) {
+        stopsMap.set(stopName, { min: dep.min, time: dep.time });
+      }
+    }
+  }
+  return index;
+}
+
+function getTripIndex(dayType, dirKey) {
+  const cacheKey = `${dayType}:${dirKey}`;
+  if (state.tripIndexCache.has(cacheKey)) {
+    return state.tripIndexCache.get(cacheKey);
+  }
+  const dirSchedule = state.timetable?.schedules?.[dayType]?.[dirKey];
+  const idx = buildTripArrivalIndex(dirSchedule);
+  state.tripIndexCache.set(cacheKey, idx);
+  return idx;
+}
+
+/**
+ * Resolve the target arrival stop & time for a single trip.
+ */
+export function resolveTargetArrival(tripStopsMap, targetStopSetting = "center_zone") {
+  if (!tripStopsMap) return null;
+
+  if (targetStopSetting === "center_zone") {
+    let best = null;
+    for (const candidate of CENTER_ZONE_STOPS) {
+      const hit = tripStopsMap.get(candidate);
+      if (hit && (!best || hit.min < best.min)) {
+        best = {
+          min: hit.min,
+          time: hit.time,
+          stopName: candidate,
+          shortStop: SHORT_STOP_MAP[candidate] || candidate,
+        };
+      }
+    }
+    return best;
+  }
+
+  const hit = tripStopsMap.get(targetStopSetting);
+  if (!hit) return null;
+  return {
+    min: hit.min,
+    time: hit.time,
+    stopName: targetStopSetting,
+    shortStop: SHORT_STOP_MAP[targetStopSetting] || targetStopSetting,
+  };
+}
+
+/**
+ * Collect boardable departures for a stop that arrive by periodMin at the target stop.
+ * Marks the last qualifying bus as isDeadline so the UI can highlight the cut-off line.
+ */
+export function getPeriodDeparturesForStop(
+  departures,
+  tripIndex,
+  effectiveMinutes,
+  periodMin,
+  targetStopSetting = "center_zone"
+) {
+  if (!Array.isArray(departures)) return { inTime: [], nextAfter: null };
+
   const boardable = departures.filter((dep) => !dep.isLast);
-  const firstBus = boardable.length > 0 ? boardable[0] : null;
-  const upcoming = boardable
-    .filter((dep) => dep.min >= effectiveMinutes)
-    .slice(0, limit);
-  return { upcoming, firstBus };
+
+  const futureWithArrival = [];
+  for (const dep of boardable) {
+    if (dep.min < effectiveMinutes) continue;
+    const tripStops = tripIndex.get(dep.tripId);
+    const arrival = resolveTargetArrival(tripStops, targetStopSetting);
+    if (!arrival) continue;
+    // Ignore trips that arrive at or before departure (only relevant if user is already past target)
+    if (arrival.min <= dep.min) continue;
+    futureWithArrival.push({ dep, arrival, isDeadline: false });
+  }
+
+  const inTime = futureWithArrival.filter((item) => item.arrival.min <= periodMin);
+  if (inTime.length > 0) {
+    inTime[inTime.length - 1].isDeadline = true;
+  }
+  const nextAfter = futureWithArrival.find((item) => item.arrival.min > periodMin) || null;
+
+  return { inTime, nextAfter };
+}
+
+export function findUpcomingDepartures(departures, effectiveMinutes, limit = 3) {
+  if (!Array.isArray(departures)) return { upcoming: [] };
+  const boardable = departures.filter((dep) => !dep.isLast);
+  const upcoming = boardable.filter((dep) => dep.min >= effectiveMinutes).slice(0, limit);
+  return { upcoming };
 }
 
 function getRouteBadgeClass(route) {
@@ -136,6 +300,11 @@ function getRouteBadgeClass(route) {
   return "";
 }
 
+function getViaLabel(dep) {
+  if (SHORT_VIA_MAP[dep.route]) return SHORT_VIA_MAP[dep.route];
+  return dep.via || "";
+}
+
 function formatCountdown(diffMinutes) {
   if (diffMinutes <= 0) return { text: "まもなく", cls: "cd-urgent" };
   if (diffMinutes <= 5) return { text: `あと${diffMinutes}分`, cls: "cd-urgent" };
@@ -143,12 +312,12 @@ function formatCountdown(diffMinutes) {
   if (diffMinutes < 60) return { text: `あと${diffMinutes}分`, cls: "cd-ok" };
   const h = Math.floor(diffMinutes / 60);
   const m = diffMinutes % 60;
-  return { text: `約${h}時間${m}分後`, cls: "cd-ok" };
+  return { text: `${h}時間${m}分後`, cls: "cd-ok" };
 }
 
 function loadSettings() {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    const raw = localStorage.getItem(STORAGE_KEY) || localStorage.getItem("kyudai_bus_settings_v1");
     if (raw) {
       state.settings = { ...DEFAULT_SETTINGS, ...JSON.parse(raw) };
     }
@@ -209,7 +378,7 @@ function updateClock() {
   const dateEl = document.getElementById("current-date");
   const timeEl = document.getElementById("current-time");
   if (dateEl) {
-    dateEl.textContent = `${now.getMonth() + 1}/${now.getDate()} (${weekdays[now.getDay()]})`;
+    dateEl.textContent = `${now.getMonth() + 1}/${now.getDate()}(${weekdays[now.getDay()]})`;
   }
   if (timeEl) {
     const hh = String(now.getHours()).padStart(2, "0");
@@ -225,7 +394,7 @@ function getAnchorCoordinates() {
       return {
         lat: state.gps.lat,
         lng: state.gps.lng,
-        label: "現在地（GPS）",
+        label: "現在地",
         isGps: true,
       };
     }
@@ -234,8 +403,9 @@ function getAnchorCoordinates() {
       ? {
           lat: fallback.lat,
           lng: fallback.lng,
-          label: `保存地点: ${fallback.name}`,
+          label: fallback.shortName || fallback.name,
           isGps: false,
+          isFallback: true,
         }
       : null;
   }
@@ -245,7 +415,7 @@ function getAnchorCoordinates() {
       return {
         lat: state.gps.lat,
         lng: state.gps.lng,
-        label: "お気に入り（現在地から近い順）",
+        label: "★お気に入り",
         isGps: true,
       };
     }
@@ -254,7 +424,7 @@ function getAnchorCoordinates() {
       ? {
           lat: fallback.lat,
           lng: fallback.lng,
-          label: "お気に入り",
+          label: "★お気に入り",
           isGps: false,
         }
       : null;
@@ -267,7 +437,7 @@ function getAnchorCoordinates() {
       return {
         lat: stop.lat,
         lng: stop.lng,
-        label: `指定地点: ${stop.name}`,
+        label: stop.shortName || stop.name,
         isGps: false,
       };
     }
@@ -276,37 +446,90 @@ function getAnchorCoordinates() {
   return null;
 }
 
+function getNearestStopToAnchor() {
+  const anchor = getAnchorCoordinates();
+  if (!anchor || state.stops.length === 0) return null;
+  let best = null;
+  let bestDist = Infinity;
+  for (const stop of state.stops) {
+    const d = haversineMeters(anchor.lat, anchor.lng, stop.lat, stop.lng);
+    if (d < bestDist) {
+      bestDist = d;
+      best = stop;
+    }
+  }
+  return best;
+}
+
+function syncAutoContext() {
+  if (!state.travelModeManual) {
+    const nearest = getNearestStopToAnchor();
+    state.travelMode = inferTravelMode(nearest);
+  }
+  if (!state.periodManual) {
+    const { dayType, effectiveMinutes } = getServiceContext(new Date(), state.settings.dayOverride);
+    state.selectedPeriod = selectDefaultPeriod(effectiveMinutes, dayType);
+  }
+}
+
+function getActivePeriodObj() {
+  if (!state.selectedPeriod || state.selectedPeriod === "none") return null;
+  return CLASS_PERIODS.find((p) => p.id === state.selectedPeriod) || null;
+}
+
 function renderControls() {
-  document.querySelectorAll("[data-day]").forEach((btn) => {
-    btn.setAttribute("aria-pressed", String(btn.dataset.day === state.dayOverride));
+  const { dayType } = getServiceContext(new Date(), state.settings.dayOverride);
+  const dayShortEl = document.getElementById("day-badge-short");
+  if (dayShortEl) {
+    const base = dayType === "weekday" ? "平日" : "土日祝";
+    dayShortEl.textContent = state.settings.dayOverride === "auto" ? base : `${base}・固定`;
+  }
+
+  document.querySelectorAll("[data-mode]").forEach((btn) => {
+    btn.setAttribute("aria-pressed", String(btn.dataset.mode === state.travelMode));
   });
-  document.querySelectorAll("[data-dir]").forEach((btn) => {
-    btn.setAttribute("aria-pressed", String(btn.dataset.dir === state.direction));
+
+  const autoTag = document.getElementById("mode-auto-tag");
+  if (autoTag) {
+    autoTag.textContent = state.travelModeManual ? "手動選択" : "位置で自動判定";
+    autoTag.classList.toggle("is-manual", state.travelModeManual);
+  }
+
+  const periodBar = document.getElementById("period-bar");
+  const isGoing = state.travelMode === "to_kyudai";
+  if (periodBar) periodBar.hidden = !isGoing;
+
+  document.querySelectorAll("[data-period]").forEach((btn) => {
+    btn.setAttribute("aria-pressed", String(btn.dataset.period === state.selectedPeriod));
   });
+
   document.querySelectorAll("[data-anchor]").forEach((btn) => {
     btn.setAttribute("aria-pressed", String(btn.dataset.anchor === state.anchor));
   });
 
+  const targetStopLabel = document.getElementById("target-stop-label");
+  if (targetStopLabel) {
+    const t = state.settings.targetStop;
+    const shortName = t === "center_zone" ? "センターゾーン" : SHORT_STOP_MAP[t] || t;
+    targetStopLabel.textContent = `目標: ${shortName}着`;
+  }
+
   const statusEl = document.getElementById("location-status");
-  if (!statusEl) return;
-
-  if (state.gpsLoading) {
-    statusEl.textContent = "現在地を取得しています…";
-    return;
-  }
-
-  const anchorInfo = getAnchorCoordinates();
-  if (!anchorInfo) {
-    statusEl.textContent = "基準地点なし";
-    return;
-  }
-
-  if (state.anchor === "gps" && !state.gps && state.gpsError) {
-    statusEl.textContent = `${anchorInfo.label}（${state.gpsError}）`;
-  } else if (state.anchor === "gps" && !state.gps) {
-    statusEl.textContent = `${anchorInfo.label}（「現在地を更新」でGPS取得）`;
-  } else {
-    statusEl.textContent = `基準: ${anchorInfo.label}`;
+  if (statusEl) {
+    if (state.gpsLoading) {
+      statusEl.textContent = "GPS測位中…";
+    } else {
+      const anchorInfo = getAnchorCoordinates();
+      if (!anchorInfo) {
+        statusEl.textContent = "地点未設定";
+      } else if (state.anchor === "gps" && !state.gps && state.gpsError) {
+        statusEl.textContent = `${anchorInfo.label}（GPS不可）`;
+      } else if (state.anchor === "gps" && !state.gps) {
+        statusEl.textContent = `${anchorInfo.label}（タップでGPS）`;
+      } else {
+        statusEl.textContent = anchorInfo.label;
+      }
+    }
   }
 }
 
@@ -314,7 +537,7 @@ function createHourTable(departures, effectiveMinutes) {
   const boardable = (departures || []).filter((d) => !d.isLast);
   if (boardable.length === 0) {
     const p = document.createElement("p");
-    p.className = "empty-dir";
+    p.className = "empty-msg";
     p.textContent = "発車便はありません。";
     return p;
   }
@@ -342,7 +565,7 @@ function createHourTable(departures, effectiveMinutes) {
       span.className = `mini-dep${dep.min < effectiveMinutes ? " is-past" : ""}`;
       const minPart = dep.time.split(":")[1];
       span.textContent = `${minPart} [${dep.route}]`;
-      span.title = `${dep.time} ${dep.route}系統 ${dep.destination}行`;
+      span.title = `${dep.time} ${dep.route}系統 ${getViaLabel(dep)} ${dep.destination}行`;
       td.appendChild(span);
     }
 
@@ -354,124 +577,308 @@ function createHourTable(departures, effectiveMinutes) {
   return table;
 }
 
-function createDirectionBlock(stopName, dirKey, dirLabel, daySchedule, effectiveMinutes) {
-  const dirData = daySchedule?.[dirKey]?.byStop?.[stopName] || [];
-  const boardableCount = dirData.filter((d) => !d.isLast).length;
+/**
+ * Render one departure row (no duration displayed per user preference).
+ */
+function createBusRow({
+  dep,
+  arrival,
+  effectiveMinutes,
+  isDeadline = false,
+  isPrimary = false,
+  isLatePreview = false,
+  showStopAsStation = false,
+}) {
+  const li = document.createElement("li");
+  li.className = "bus-row";
+  if (isDeadline) li.classList.add("is-deadline");
+  if (isPrimary) li.classList.add("is-next-primary");
+  if (isLatePreview) li.classList.add("is-late-preview");
 
-  const block = document.createElement("div");
-  block.className = "dir-block";
+  // Left: Departure time + Countdown
+  const depCol = document.createElement("div");
+  depCol.className = "bus-dep-col";
 
-  const title = document.createElement("h4");
-  title.className = "dir-title";
-  const titleText = document.createElement("span");
-  titleText.textContent = dirLabel;
-  const countText = document.createElement("span");
-  countText.textContent = `${boardableCount}本`;
-  title.append(titleText, countText);
-  block.appendChild(title);
+  const depTime = document.createElement("span");
+  depTime.className = "bus-dep-time";
+  depTime.textContent = dep.time;
 
-  if (boardableCount === 0) {
-    const empty = document.createElement("p");
-    empty.className = "empty-dir";
-    empty.textContent = "この方向への発車はありません（終点・通過のみ）";
-    block.appendChild(empty);
-    return block;
+  const cd = formatCountdown(dep.min - effectiveMinutes);
+  const cdEl = document.createElement("span");
+  cdEl.className = `countdown-pill ${cd.cls}`;
+  cdEl.textContent = cd.text;
+
+  depCol.append(depTime, cdEl);
+
+  // Center: Arrival time + Route & Via
+  const mainCol = document.createElement("div");
+  mainCol.className = "bus-main-col";
+
+  const arrLine = document.createElement("div");
+  arrLine.className = "bus-arr-line";
+  if (arrival) {
+    const arrTime = document.createElement("span");
+    arrTime.className = "bus-arr-time";
+    arrTime.textContent = `→ ${arrival.time}着`;
+
+    const arrPlace = document.createElement("span");
+    arrPlace.className = "bus-arr-stop";
+    arrPlace.textContent = showStopAsStation ? "学研都市駅" : arrival.shortStop;
+
+    arrLine.append(arrTime, arrPlace);
+  } else {
+    const destOnly = document.createElement("span");
+    destOnly.className = "bus-arr-stop";
+    destOnly.textContent = `${dep.destination} 行`;
+    arrLine.appendChild(destOnly);
   }
 
-  const { upcoming, firstBus } = findUpcomingDepartures(
+  const viaLine = document.createElement("div");
+  viaLine.className = "bus-via-line";
+
+  const badge = document.createElement("span");
+  badge.className = `route-badge ${getRouteBadgeClass(dep.route)}`;
+  badge.textContent = dep.route;
+  viaLine.appendChild(badge);
+
+  if (dep.platform) {
+    const plat = document.createElement("span");
+    plat.className = "platform-tag";
+    plat.textContent = `${dep.platform}番のりば`;
+    viaLine.appendChild(plat);
+  }
+
+  const viaText = document.createElement("span");
+  viaText.className = "via-text";
+  viaText.textContent = getViaLabel(dep);
+  viaLine.appendChild(viaText);
+
+  mainCol.append(arrLine, viaLine);
+  li.append(depCol, mainCol);
+
+  // Right status tag (Deadline / Late preview)
+  if (isDeadline) {
+    const tag = document.createElement("span");
+    tag.className = "deadline-badge";
+    tag.textContent = "最終ライン";
+    li.appendChild(tag);
+  } else if (isLatePreview) {
+    const tag = document.createElement("span");
+    tag.className = "late-badge";
+    tag.textContent = "開始後着";
+    li.appendChild(tag);
+  }
+
+  return li;
+}
+
+function renderGoingCardBody(card, stop, dirData, dayType, effectiveMinutes) {
+  const tripIndex = getTripIndex(dayType, "to_kyudai");
+  const period = getActivePeriodObj();
+  const targetStop = state.settings.targetStop;
+
+  if (period) {
+    const { inTime, nextAfter } = getPeriodDeparturesForStop(
+      dirData,
+      tripIndex,
+      effectiveMinutes,
+      period.min,
+      targetStop
+    );
+
+    if (inTime.length === 0) {
+      const msg = document.createElement("p");
+      msg.className = "no-bus-msg";
+      msg.textContent = `${period.label}（${period.time}）までに到着できる便はありません`;
+      card.appendChild(msg);
+
+      if (nextAfter) {
+        const ul = document.createElement("ul");
+        ul.className = "bus-rows";
+        ul.appendChild(
+          createBusRow({
+            dep: nextAfter.dep,
+            arrival: nextAfter.arrival,
+            effectiveMinutes,
+            isLatePreview: true,
+          })
+        );
+        card.appendChild(ul);
+      }
+      return;
+    }
+
+    const ul = document.createElement("ul");
+    ul.className = "bus-rows";
+
+    const isExpanded = state.expandedStops.has(stop.name);
+    const shouldCollapse = inTime.length > 6 && !isExpanded;
+
+    if (!shouldCollapse) {
+      for (const item of inTime) {
+        ul.appendChild(
+          createBusRow({
+            dep: item.dep,
+            arrival: item.arrival,
+            effectiveMinutes,
+            isDeadline: item.isDeadline,
+          })
+        );
+      }
+      card.appendChild(ul);
+
+      if (inTime.length > 6 && isExpanded) {
+        const foldBtn = document.createElement("button");
+        foldBtn.type = "button";
+        foldBtn.className = "expand-mid-btn";
+        foldBtn.textContent = "中間の便を折りたたむ";
+        foldBtn.addEventListener("click", () => {
+          state.expandedStops.delete(stop.name);
+          renderStops();
+        });
+        card.appendChild(foldBtn);
+      }
+    } else {
+      const headItems = inTime.slice(0, 3);
+      const hiddenCount = inTime.length - 4;
+      const deadlineItem = inTime[inTime.length - 1];
+
+      for (const item of headItems) {
+        ul.appendChild(
+          createBusRow({
+            dep: item.dep,
+            arrival: item.arrival,
+            effectiveMinutes,
+            isDeadline: false,
+          })
+        );
+      }
+
+      const midLi = document.createElement("li");
+      midLi.className = "mid-expand-row";
+      const expandBtn = document.createElement("button");
+      expandBtn.type = "button";
+      expandBtn.className = "expand-mid-btn";
+      expandBtn.textContent = `他 ${hiddenCount} 本の便を表示`;
+      expandBtn.addEventListener("click", () => {
+        state.expandedStops.add(stop.name);
+        renderStops();
+      });
+      midLi.appendChild(expandBtn);
+      ul.appendChild(midLi);
+
+      ul.appendChild(
+        createBusRow({
+          dep: deadlineItem.dep,
+          arrival: deadlineItem.arrival,
+          effectiveMinutes,
+          isDeadline: true,
+        })
+      );
+
+      card.appendChild(ul);
+    }
+    return;
+  }
+
+  // "none" (Next buses without period filter)
+  const { upcoming } = findUpcomingDepartures(
     dirData,
     effectiveMinutes,
     state.settings.nextCount
   );
 
   if (upcoming.length === 0) {
-    const doneMsg = document.createElement("p");
-    doneMsg.className = "empty-dir";
-    doneMsg.textContent = firstBus
-      ? `本日の運行は終了しました（始発 ${firstBus.time} [${firstBus.route}]）`
-      : "本日の運行は終了しました";
-    block.appendChild(doneMsg);
-    return block;
+    const msg = document.createElement("p");
+    msg.className = "no-bus-msg";
+    msg.textContent = "本日の運行は終了しました";
+    card.appendChild(msg);
+    return;
   }
 
   const ul = document.createElement("ul");
-  ul.className = "bus-list";
+  ul.className = "bus-rows";
+  upcoming.forEach((dep, idx) => {
+    const arrival = resolveTargetArrival(tripIndex.get(dep.tripId), targetStop);
+    ul.appendChild(
+      createBusRow({
+        dep,
+        arrival,
+        effectiveMinutes,
+        isPrimary: idx === 0,
+      })
+    );
+  });
+  card.appendChild(ul);
+}
 
-  for (const dep of upcoming) {
-    const li = document.createElement("li");
-    li.className = "bus-item";
+function renderReturnCardBody(card, stop, dirData, dayType, effectiveMinutes) {
+  const tripIndex = getTripIndex(dayType, "to_station");
+  const { upcoming } = findUpcomingDepartures(
+    dirData,
+    effectiveMinutes,
+    state.settings.nextCount
+  );
 
-    const timeEl = document.createElement("span");
-    timeEl.className = "bus-time";
-    timeEl.textContent = dep.time;
-
-    const badge = document.createElement("span");
-    badge.className = `route-badge ${getRouteBadgeClass(dep.route)}`;
-    badge.textContent = dep.route;
-
-    const info = document.createElement("div");
-    info.className = "bus-info";
-
-    const dest = document.createElement("span");
-    dest.className = "bus-dest";
-    dest.textContent = `${dep.destination} 行`;
-
-    const via = document.createElement("span");
-    via.className = "bus-via";
-    const platformPart = dep.platform ? `のりば${dep.platform}・` : "";
-    via.textContent = `${platformPart}${dep.via || ""}`;
-
-    info.append(dest, via);
-
-    const cd = formatCountdown(dep.min - effectiveMinutes);
-    const cdEl = document.createElement("span");
-    cdEl.className = `countdown-pill ${cd.cls}`;
-    cdEl.textContent = cd.text;
-
-    li.append(timeEl, badge, info, cdEl);
-    ul.appendChild(li);
+  if (upcoming.length === 0) {
+    const msg = document.createElement("p");
+    msg.className = "no-bus-msg";
+    msg.textContent = "本日の運行は終了しました";
+    card.appendChild(msg);
+    return;
   }
 
-  block.appendChild(ul);
-  return block;
+  const ul = document.createElement("ul");
+  ul.className = "bus-rows";
+  upcoming.forEach((dep, idx) => {
+    const tripStops = tripIndex.get(dep.tripId);
+    const stationHit = tripStops?.get("九大学研都市駅");
+    const arrival = stationHit
+      ? { min: stationHit.min, time: stationHit.time, stopName: "九大学研都市駅", shortStop: "学研都市駅" }
+      : null;
+
+    ul.appendChild(
+      createBusRow({
+        dep,
+        arrival,
+        effectiveMinutes,
+        isPrimary: idx === 0,
+        showStopAsStation: true,
+      })
+    );
+  });
+  card.appendChild(ul);
 }
 
 function renderStops() {
   const container = document.getElementById("stops-container");
-  const dayBadge = document.getElementById("day-badge");
   const listHeading = document.getElementById("list-heading");
+  const modeHint = document.getElementById("mode-hint");
   if (!container || !state.timetable) return;
 
-  const { dayType, effectiveMinutes } = getServiceContext(new Date(), state.dayOverride);
-  const daySchedule = state.timetable.schedules[dayType];
-
-  if (dayBadge) {
-    const label = dayType === "weekday" ? "平日ダイヤ" : "土日祝ダイヤ";
-    dayBadge.textContent = state.dayOverride === "auto" ? `${label}（自動判定）` : `${label}（手動）`;
-  }
-
+  const { dayType, effectiveMinutes } = getServiceContext(new Date(), state.settings.dayOverride);
+  const dirKey = state.travelMode;
+  const dirSchedule = state.timetable.schedules[dayType]?.[dirKey];
+  const byStop = dirSchedule?.byStop || {};
   const anchor = getAnchorCoordinates();
   const query = state.searchQuery.trim().toLowerCase();
 
-  let list = state.stops.map((stop) => {
-    const distance = anchor ? haversineMeters(anchor.lat, anchor.lng, stop.lat, stop.lng) : null;
-    return { ...stop, distance };
-  });
+  let list = state.stops
+    .map((stop) => {
+      const deps = byStop[stop.name] || [];
+      const boardable = deps.filter((d) => !d.isLast);
+      const distance = anchor ? haversineMeters(anchor.lat, anchor.lng, stop.lat, stop.lng) : null;
+      return { ...stop, deps, boardableCount: boardable.length, distance };
+    })
+    .filter((s) => s.boardableCount > 0);
 
   if (state.anchor === "favorites") {
     list = list.filter((s) => state.favorites.has(s.name));
-    if (listHeading) listHeading.textContent = "お気に入りのバス停";
-  } else if (query) {
-    if (listHeading) listHeading.textContent = "検索結果";
-  } else {
-    if (listHeading) listHeading.textContent = "近い順のバス停";
   }
 
   if (query) {
     list = list.filter(
-      (s) =>
-        s.name.toLowerCase().includes(query) ||
-        s.shortName.toLowerCase().includes(query)
+      (s) => s.name.toLowerCase().includes(query) || s.shortName.toLowerCase().includes(query)
     );
   }
 
@@ -481,6 +888,25 @@ function renderStops() {
     list = list.slice(0, state.settings.limit);
   }
 
+  if (listHeading) {
+    if (state.anchor === "favorites") {
+      listHeading.textContent = "お気に入りのバス停";
+    } else if (query) {
+      listHeading.textContent = "検索結果";
+    } else {
+      listHeading.textContent = "近い順のバス停";
+    }
+  }
+
+  if (modeHint) {
+    if (dirKey === "to_kyudai") {
+      const period = getActivePeriodObj();
+      modeHint.textContent = period ? `${period.label}（${period.time}）までに到着` : "次の発車順";
+    } else {
+      modeHint.textContent = "学研都市駅方面・直近便";
+    }
+  }
+
   container.textContent = "";
 
   if (list.length === 0) {
@@ -488,25 +914,16 @@ function renderStops() {
     empty.className = "loading-msg";
     empty.textContent =
       state.anchor === "favorites"
-        ? "お気に入り登録されたバス停がありません。各バス停の ☆ ボタンで追加できます。"
+        ? "お気に入り登録されたバス停がありません（各カードの ☆ で登録）。"
         : "条件に一致するバス停が見つかりませんでした。";
     container.appendChild(empty);
     return;
   }
 
-  const dirs =
-    state.direction === "both"
-      ? [
-          { key: "to_kyudai", label: "九大・伊都営業所方面" },
-          { key: "to_station", label: "九大学研都市駅方面" },
-        ]
-      : state.direction === "to_kyudai"
-        ? [{ key: "to_kyudai", label: "九大・伊都営業所方面" }]
-        : [{ key: "to_station", label: "九大学研都市駅方面" }];
-
-  for (const stop of list) {
+  list.forEach((stop, index) => {
     const card = document.createElement("article");
     card.className = "stop-card";
+    if (index === 0) card.classList.add("is-nearest");
 
     const header = document.createElement("div");
     header.className = "stop-header";
@@ -514,24 +931,21 @@ function renderStops() {
     const titleWrap = document.createElement("div");
     titleWrap.className = "stop-title-wrap";
 
+    const titleRow = document.createElement("div");
+    titleRow.className = "stop-title-row";
+
     const h3 = document.createElement("h3");
     h3.textContent = stop.name;
-
-    const sub = document.createElement("p");
-    sub.className = "stop-sub";
+    titleRow.appendChild(h3);
 
     if (stop.distance !== null) {
       const distPill = document.createElement("span");
       distPill.className = "distance-pill";
       distPill.textContent = formatDistance(stop.distance);
-      sub.appendChild(distPill);
+      titleRow.appendChild(distPill);
     }
 
-    const areaText = document.createElement("span");
-    areaText.textContent =
-      stop.area === "station" ? "駅前ターミナル" : stop.area === "campus" ? "伊都キャンパス内" : "沿線バス停";
-    sub.appendChild(areaText);
-    titleWrap.append(h3, sub);
+    titleWrap.appendChild(titleRow);
 
     const favBtn = document.createElement("button");
     favBtn.type = "button";
@@ -553,38 +967,27 @@ function renderStops() {
     header.append(titleWrap, favBtn);
     card.appendChild(header);
 
-    const dirsWrap = document.createElement("div");
-    dirsWrap.className = "directions-wrap";
-    for (const d of dirs) {
-      dirsWrap.appendChild(createDirectionBlock(stop.name, d.key, d.label, daySchedule, effectiveMinutes));
+    if (dirKey === "to_kyudai") {
+      renderGoingCardBody(card, stop, stop.deps, dayType, effectiveMinutes);
+    } else {
+      renderReturnCardBody(card, stop, stop.deps, dayType, effectiveMinutes);
     }
-    card.appendChild(dirsWrap);
 
     const details = document.createElement("details");
     details.className = "all-times-details";
     const summary = document.createElement("summary");
-    summary.textContent = "このバス停の時刻表をすべて見る";
+    summary.textContent = `全時刻表（${stop.boardableCount}本）`;
     details.appendChild(summary);
 
     details.addEventListener("toggle", () => {
       if (!details.open || details.dataset.rendered === "1") return;
-      const grid = document.createElement("div");
-      grid.className = "all-times-grid";
-      for (const d of dirs) {
-        const sec = document.createElement("div");
-        const h5 = document.createElement("h4");
-        h5.className = "dir-title";
-        h5.textContent = d.label;
-        sec.append(h5, createHourTable(daySchedule?.[d.key]?.byStop?.[stop.name], effectiveMinutes));
-        grid.appendChild(sec);
-      }
-      details.appendChild(grid);
+      details.appendChild(createHourTable(stop.deps, effectiveMinutes));
       details.dataset.rendered = "1";
     });
 
     card.appendChild(details);
     container.appendChild(card);
-  }
+  });
 }
 
 function renderMeta() {
@@ -603,7 +1006,7 @@ function renderMeta() {
 
 function requestGps() {
   if (!("geolocation" in navigator)) {
-    state.gpsError = "このブラウザはGPSに非対応です";
+    state.gpsError = "GPS非対応";
     renderControls();
     return;
   }
@@ -621,13 +1024,15 @@ function requestGps() {
       };
       localStorage.setItem(LAST_GPS_KEY, JSON.stringify(state.gps));
       state.anchor = "gps";
+      state.travelModeManual = false;
+      syncAutoContext();
       renderControls();
       renderStops();
     },
     (err) => {
       state.gpsLoading = false;
-      state.gpsError =
-        err.code === 1 ? "位置情報の利用が拒否されました" : "現在地を取得できませんでした";
+      state.gpsError = err.code === 1 ? "許可なし" : "取得失敗";
+      syncAutoContext();
       renderControls();
       renderStops();
     },
@@ -647,6 +1052,7 @@ async function loadData(bustCache = false) {
   state.timetable = await ttRes.json();
   state.stops = await stopsRes.json();
   state.stopsMap = new Map(state.stops.map((s) => [s.name, s]));
+  state.tripIndexCache.clear();
 }
 
 async function checkForTimetableUpdate() {
@@ -676,8 +1082,10 @@ function populateSettingsDialog() {
   }
   document.getElementById("setting-startup-mode").value = state.settings.startupMode;
   document.getElementById("setting-default-stop").value = state.settings.defaultStop;
+  document.getElementById("setting-target-stop").value = state.settings.targetStop;
   document.getElementById("setting-limit").value = String(state.settings.limit);
   document.getElementById("setting-next-count").value = String(state.settings.nextCount);
+  document.getElementById("setting-day-override").value = state.settings.dayOverride;
   document.getElementById("setting-theme").value = state.settings.theme;
 }
 
@@ -697,22 +1105,36 @@ function setupDialogLightDismissFallback(dialog) {
 }
 
 function bindEvents() {
-  document.getElementById("gps-btn")?.addEventListener("click", () => {
+  document.getElementById("gps-status-btn")?.addEventListener("click", () => {
     state.anchor = "gps";
+    state.travelModeManual = false;
     requestGps();
   });
 
-  document.querySelectorAll("[data-day]").forEach((btn) => {
+  document.getElementById("day-toggle-btn")?.addEventListener("click", () => {
+    const order = ["auto", "weekday", "holiday"];
+    const next = order[(order.indexOf(state.settings.dayOverride) + 1) % order.length];
+    state.settings.dayOverride = next;
+    state.periodManual = false;
+    saveSettings();
+    syncAutoContext();
+    renderControls();
+    renderStops();
+  });
+
+  document.querySelectorAll("[data-mode]").forEach((btn) => {
     btn.addEventListener("click", () => {
-      state.dayOverride = btn.dataset.day;
+      state.travelMode = btn.dataset.mode;
+      state.travelModeManual = true;
       renderControls();
       renderStops();
     });
   });
 
-  document.querySelectorAll("[data-dir]").forEach((btn) => {
+  document.querySelectorAll("[data-period]").forEach((btn) => {
     btn.addEventListener("click", () => {
-      state.direction = btn.dataset.dir;
+      state.selectedPeriod = btn.dataset.period;
+      state.periodManual = true;
       renderControls();
       renderStops();
     });
@@ -721,16 +1143,35 @@ function bindEvents() {
   document.querySelectorAll("[data-anchor]").forEach((btn) => {
     btn.addEventListener("click", () => {
       state.anchor = btn.dataset.anchor;
+      state.travelModeManual = false;
       if (state.anchor === "gps" && !state.gps) {
         requestGps();
         return;
       }
+      syncAutoContext();
       renderControls();
       renderStops();
     });
   });
 
-  document.getElementById("stop-search")?.addEventListener("input", (e) => {
+  const searchToggleBtn = document.getElementById("toggle-search-btn");
+  const searchBoxWrap = document.getElementById("search-box-wrap");
+  const searchInput = document.getElementById("stop-search");
+
+  searchToggleBtn?.addEventListener("click", () => {
+    state.searchOpen = !state.searchOpen;
+    if (searchBoxWrap) searchBoxWrap.hidden = !state.searchOpen;
+    searchToggleBtn.setAttribute("aria-expanded", String(state.searchOpen));
+    if (state.searchOpen) {
+      searchInput?.focus();
+    } else if (state.searchQuery) {
+      state.searchQuery = "";
+      if (searchInput) searchInput.value = "";
+      renderStops();
+    }
+  });
+
+  searchInput?.addEventListener("input", (e) => {
     state.searchQuery = e.target.value;
     renderStops();
   });
@@ -739,6 +1180,8 @@ function bindEvents() {
     await loadData(true);
     document.getElementById("update-banner").hidden = true;
     renderMeta();
+    syncAutoContext();
+    renderControls();
     renderStops();
   });
 
@@ -762,6 +1205,8 @@ function bindEvents() {
       try {
         await loadData(true);
         renderMeta();
+        syncAutoContext();
+        renderControls();
         renderStops();
         btn.textContent = "更新完了";
       } catch {
@@ -781,8 +1226,10 @@ function bindEvents() {
 
       state.settings.startupMode = document.getElementById("setting-startup-mode").value;
       state.settings.defaultStop = document.getElementById("setting-default-stop").value;
+      state.settings.targetStop = document.getElementById("setting-target-stop").value;
       state.settings.limit = Number(document.getElementById("setting-limit").value);
       state.settings.nextCount = Number(document.getElementById("setting-next-count").value);
+      state.settings.dayOverride = document.getElementById("setting-day-override").value;
       state.settings.theme = document.getElementById("setting-theme").value;
       saveSettings();
       applyTheme();
@@ -795,6 +1242,9 @@ function bindEvents() {
         state.anchor = "gps";
       }
 
+      state.travelModeManual = false;
+      state.periodManual = false;
+      syncAutoContext();
       renderControls();
       renderStops();
     });
@@ -826,6 +1276,7 @@ async function init() {
   try {
     await loadData(false);
     renderMeta();
+    syncAutoContext();
     renderControls();
     renderStops();
 
@@ -842,6 +1293,8 @@ async function init() {
 
   setInterval(() => {
     updateClock();
+    syncAutoContext();
+    renderControls();
     renderStops();
   }, 30000);
 }

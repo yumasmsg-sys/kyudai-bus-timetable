@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="theme-color" content="#0f3d6e">
-  <meta name="description" content="福岡・昭和バス「九大線（九大学研都市駅⇔九州大学伊都キャンパス全域）」の時刻表を現在地や保存設定から近い順に表示するWebアプリ">
+  <meta name="description" content="福岡・昭和バス「九大線（九大学研都市駅⇔九州大学伊都キャンパス全域）」の時刻表を現在地・コマ開始時刻に合わせて素早く確認できるWebアプリ">
   <title>昭和バス 九大線 時刻表ナビ</title>
   <link rel="manifest" href="./manifest.webmanifest">
   <link rel="icon" href="./icon.svg" type="image/svg+xml">
@@ -13,24 +13,30 @@
 <body>
   <header class="app-header">
     <div class="header-inner">
-      <div class="brand">
-        <img src="./icon.svg" alt="" width="34" height="34" class="brand-icon">
-        <div>
-          <h1>九大線 バス時刻表</h1>
-          <p class="subtitle">昭和バス｜九大学研都市駅 ⇔ 伊都キャンパス全域</p>
+      <div class="header-left">
+        <img src="./icon.svg" alt="" width="28" height="28" class="brand-icon">
+        <div class="brand-text">
+          <h1>九大線ナビ</h1>
+          <button type="button" id="gps-status-btn" class="gps-pill" title="クリックして現在地を再取得">
+            <svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+              <polygon points="3 11 22 2 13 21 11 13 3 11"></polygon>
+            </svg>
+            <span id="location-status">位置読込中…</span>
+          </button>
         </div>
       </div>
-      <div class="header-actions">
-        <div class="clock-box" aria-live="off">
-          <span id="current-date" class="clock-date">--/-- (-)</span>
-          <time id="current-time" class="clock-time">--:--</time>
-        </div>
+
+      <div class="header-right">
+        <time id="current-time" class="clock-time" aria-live="off">--:--</time>
+        <button type="button" id="day-toggle-btn" class="day-pill" title="クリックでダイヤ種別を切替（自動 → 平日 → 土日祝）">
+          <span id="current-date">--/--(-)</span>
+          <span id="day-badge-short" class="day-pill-type">平日</span>
+        </button>
         <button type="button" id="open-settings-btn" class="icon-btn" aria-label="設定を開く">
-          <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <circle cx="12" cy="12" r="3"></circle>
             <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.09a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.09a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
           </svg>
-          <span class="btn-label">設定</span>
         </button>
       </div>
     </div>
@@ -42,53 +48,51 @@
   </div>
 
   <main class="app-main">
-    <section class="control-panel" aria-label="検索条件と基準地点">
-      <div class="control-row">
-        <div class="location-status-wrap">
-          <button type="button" id="gps-btn" class="primary-btn">
-            <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-              <polygon points="3 11 22 2 13 21 11 13 3 11"></polygon>
-            </svg>
-            <span>現在地を更新</span>
+    <section class="top-controls" aria-label="方面・コマ・基準地点">
+      <div class="mode-row">
+        <div class="segmented mode-seg" role="group" aria-label="進行方面">
+          <button type="button" class="seg-btn" data-mode="to_kyudai">
+            <span>行き（九大へ）</span>
           </button>
-          <p id="location-status" class="location-status" aria-live="polite">基準地点を読み込み中…</p>
+          <button type="button" class="seg-btn" data-mode="to_station">
+            <span>帰り（駅へ）</span>
+          </button>
         </div>
-
-        <div class="toggles-wrap">
-          <div class="segmented" role="group" aria-label="ダイヤ種別">
-            <button type="button" class="seg-btn" data-day="auto">自動</button>
-            <button type="button" class="seg-btn" data-day="weekday">平日</button>
-            <button type="button" class="seg-btn" data-day="holiday">土日祝</button>
-          </div>
-          <div class="segmented" role="group" aria-label="進行方向">
-            <button type="button" class="seg-btn" data-dir="both">両方</button>
-            <button type="button" class="seg-btn" data-dir="to_kyudai">九大方面</button>
-            <button type="button" class="seg-btn" data-dir="to_station">駅方面</button>
-          </div>
-        </div>
+        <span id="mode-auto-tag" class="auto-tag">自動判定</span>
       </div>
 
-      <div class="chips-scroll" role="group" aria-label="クイック基準地点">
+      <div id="period-bar" class="sub-bar" aria-label="目標コマの選択">
+        <div class="period-pills" role="group" aria-label="コマ開始時刻">
+          <button type="button" class="period-btn" data-period="p1">1限 <span>8:40</span></button>
+          <button type="button" class="period-btn" data-period="p2">2限 <span>10:30</span></button>
+          <button type="button" class="period-btn" data-period="p3">3限 <span>13:00</span></button>
+          <button type="button" class="period-btn" data-period="p4">4限 <span>14:50</span></button>
+          <button type="button" class="period-btn" data-period="none">次の便</button>
+        </div>
+        <span id="target-stop-label" class="target-label">目標: センターゾーン着</span>
+      </div>
+
+      <div class="anchor-strip" role="group" aria-label="基準地点クイック切替">
         <button type="button" class="chip-btn" data-anchor="gps">現在地</button>
-        <button type="button" class="chip-btn" data-anchor="favorites">★ お気に入り</button>
-        <button type="button" class="chip-btn" data-anchor="stop:九大学研都市駅">九大学研都市駅</button>
+        <button type="button" class="chip-btn" data-anchor="favorites">★</button>
+        <button type="button" class="chip-btn" data-anchor="stop:九大学研都市駅">学研都市駅</button>
         <button type="button" class="chip-btn" data-anchor="stop:九大ビッグオレンジ">ビッグオレンジ</button>
         <button type="button" class="chip-btn" data-anchor="stop:九大中央図書館">中央図書館</button>
-        <button type="button" class="chip-btn" data-anchor="stop:九大イーストゾーン">イーストゾーン</button>
         <button type="button" class="chip-btn" data-anchor="stop:九大工学部">工学部</button>
-        <button type="button" class="chip-btn" data-anchor="stop:伊都営業所">伊都営業所</button>
+        <button type="button" class="chip-btn" data-anchor="stop:九大農学部">農学部</button>
+        <button type="button" id="toggle-search-btn" class="chip-btn search-toggle-btn" aria-expanded="false" aria-controls="search-box-wrap">🔍 検索</button>
       </div>
 
-      <search class="search-wrap">
+      <div id="search-box-wrap" class="search-wrap" hidden>
         <label for="stop-search" class="visually-hidden">バス停名で絞り込み</label>
-        <input type="search" id="stop-search" class="search-input" placeholder="バス停名で絞り込み（例：ビッグオレンジ、工学部、周船寺）" autocomplete="off">
-      </search>
+        <input type="search" id="stop-search" class="search-input" placeholder="バス停名で検索（例：周船寺、工学部、伊都営業所）" autocomplete="off">
+      </div>
     </section>
 
-    <section aria-label="近くのバス停と次の発車時刻">
+    <section aria-label="バス停と発車時刻">
       <div class="section-meta">
         <h2 id="list-heading">最寄りのバス停</h2>
-        <span id="day-badge" class="day-badge">平日ダイヤ</span>
+        <span id="mode-hint" class="mode-hint"></span>
       </div>
       <div id="stops-container" class="stops-grid" aria-live="polite">
         <p class="loading-msg">時刻表データを読み込み中です…</p>
@@ -126,21 +130,43 @@
       </div>
 
       <div class="field-group">
-        <label for="setting-limit">表示するバス停数（近い順）</label>
-        <select id="setting-limit" name="limit">
-          <option value="3">近い順に 3 件</option>
-          <option value="5">近い順に 5 件</option>
-          <option value="8">近い順に 8 件</option>
-          <option value="99">すべて表示（41件）</option>
+        <label for="setting-target-stop">行きモードの目標到着バス停</label>
+        <select id="setting-target-stop" name="targetStop">
+          <option value="center_zone">センターゾーン（ビッグオレンジ / 中央図書館 / 入口の最短）</option>
+          <option value="九大ビッグオレンジ">九大ビッグオレンジ</option>
+          <option value="九大中央図書館">九大中央図書館</option>
+          <option value="九大イーストゾーン">九大イーストゾーン</option>
+          <option value="九大理学部">九大理学部</option>
+          <option value="九大工学部">九大工学部</option>
+          <option value="九大農学部">九大農学部</option>
         </select>
       </div>
 
       <div class="field-group">
-        <label for="setting-next-count">1バス停あたりの次発表示件数</label>
+        <label for="setting-limit">表示するバス停数（近い順）</label>
+        <select id="setting-limit" name="limit">
+          <option value="3">近い順に 3 件</option>
+          <option value="4">近い順に 4 件</option>
+          <option value="6">近い順に 6 件</option>
+          <option value="99">すべて表示</option>
+        </select>
+      </div>
+
+      <div class="field-group">
+        <label for="setting-next-count">帰り・次発モードの1停あたり表示本数</label>
         <select id="setting-next-count" name="nextCount">
+          <option value="2">次の 2 本</option>
           <option value="3">次の 3 本</option>
-          <option value="4">次の 4 本</option>
-          <option value="6">次の 6 本</option>
+          <option value="5">次の 5 本</option>
+        </select>
+      </div>
+
+      <div class="field-group">
+        <label for="setting-day-override">ダイヤ種別</label>
+        <select id="setting-day-override" name="dayOverride">
+          <option value="auto">自動判定（祝日・お盆・年末年始対応）</option>
+          <option value="weekday">平日ダイヤに固定</option>
+          <option value="holiday">土日祝ダイヤに固定</option>
         </select>
       </div>
 
