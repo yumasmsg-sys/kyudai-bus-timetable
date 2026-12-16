@@ -315,21 +315,25 @@ function formatCountdown(diffMinutes) {
   return { text: `${h}時間${m}分後`, cls: "cd-normal" };
 }
 
+export function getRouteGroup(route) {
+  const str = String(route ?? "").trim();
+  const m = str.match(/^(\d+)/);
+  return m ? m[1] : str;
+}
+
 export function normalizeEnabledRoutes(rawRoutes) {
   if (!Array.isArray(rawRoutes)) return null;
   const unique = [];
   const seen = new Set();
   for (const r of rawRoutes) {
     if (typeof r !== "string") continue;
-    const trimmed = r.trim();
-    if (!trimmed || seen.has(trimmed)) continue;
-    seen.add(trimmed);
-    unique.push(trimmed);
+    const group = getRouteGroup(r);
+    if (!group || seen.has(group)) continue;
+    seen.add(group);
+    unique.push(group);
   }
   return unique.length > 0 ? unique : null;
 }
-
-const ROUTE_ORDER = ["1", "1A", "1H", "1C", "2", "2A", "2M", "3", "3快速", "3C", "4"];
 
 export function getAvailableRoutes(timetable) {
   const routesMap = new Map();
@@ -341,22 +345,20 @@ export function getAvailableRoutes(timetable) {
       for (const deps of Object.values(byStop)) {
         if (!Array.isArray(deps)) continue;
         for (const dep of deps) {
-          if (!dep?.route || routesMap.has(dep.route)) continue;
-          routesMap.set(dep.route, dep.via || "");
+          const group = getRouteGroup(dep?.route);
+          if (!group || routesMap.has(group)) continue;
+          routesMap.set(group, SHORT_VIA_MAP[group] || dep.via || "");
         }
       }
     }
   }
 
-  const orderMap = new Map(ROUTE_ORDER.map((k, idx) => [k, idx]));
   return [...routesMap.entries()]
     .map(([route, via]) => ({ route, via }))
     .sort((a, b) => {
-      const oa = orderMap.get(a.route);
-      const ob = orderMap.get(b.route);
-      if (oa !== undefined && ob !== undefined) return oa - ob;
-      if (oa !== undefined) return -1;
-      if (ob !== undefined) return 1;
+      const na = /^\d+$/.test(a.route) ? Number(a.route) : Infinity;
+      const nb = /^\d+$/.test(b.route) ? Number(b.route) : Infinity;
+      if (na !== nb) return na - nb;
       return a.route.localeCompare(b.route, "ja");
     });
 }
@@ -364,8 +366,8 @@ export function getAvailableRoutes(timetable) {
 export function filterDeparturesByRoutes(departures, enabledRoutes) {
   if (!Array.isArray(departures)) return [];
   if (!Array.isArray(enabledRoutes) || enabledRoutes.length === 0) return departures;
-  const allowed = new Set(enabledRoutes);
-  return departures.filter((dep) => allowed.has(dep.route));
+  const allowed = new Set(enabledRoutes.map((r) => getRouteGroup(r)).filter(Boolean));
+  return departures.filter((dep) => allowed.has(getRouteGroup(dep.route)));
 }
 
 export function resolveFallbackStop(settings, stopsMap, stops) {
