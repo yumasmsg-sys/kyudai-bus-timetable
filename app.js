@@ -49,6 +49,7 @@ const DEFAULT_SETTINGS = {
   targetStop: "九大ビッグオレンジ",
   limit: 4,
   nextCount: 3,
+  enabledRoutes: null,
 };
 
 const state = {
@@ -314,6 +315,59 @@ function formatCountdown(diffMinutes) {
   return { text: `${h}時間${m}分後`, cls: "cd-normal" };
 }
 
+export function normalizeEnabledRoutes(rawRoutes) {
+  if (!Array.isArray(rawRoutes)) return null;
+  const unique = [];
+  const seen = new Set();
+  for (const r of rawRoutes) {
+    if (typeof r !== "string") continue;
+    const trimmed = r.trim();
+    if (!trimmed || seen.has(trimmed)) continue;
+    seen.add(trimmed);
+    unique.push(trimmed);
+  }
+  return unique.length > 0 ? unique : null;
+}
+
+const ROUTE_ORDER = ["1", "1A", "1H", "1C", "2", "2A", "2M", "3", "3快速", "3C", "4"];
+
+export function getAvailableRoutes(timetable) {
+  const routesMap = new Map();
+  const schedules = timetable?.schedules || {};
+  for (const dirs of Object.values(schedules)) {
+    if (!dirs || typeof dirs !== "object") continue;
+    for (const dirData of Object.values(dirs)) {
+      const byStop = dirData?.byStop || {};
+      for (const deps of Object.values(byStop)) {
+        if (!Array.isArray(deps)) continue;
+        for (const dep of deps) {
+          if (!dep?.route || routesMap.has(dep.route)) continue;
+          routesMap.set(dep.route, dep.via || "");
+        }
+      }
+    }
+  }
+
+  const orderMap = new Map(ROUTE_ORDER.map((k, idx) => [k, idx]));
+  return [...routesMap.entries()]
+    .map(([route, via]) => ({ route, via }))
+    .sort((a, b) => {
+      const oa = orderMap.get(a.route);
+      const ob = orderMap.get(b.route);
+      if (oa !== undefined && ob !== undefined) return oa - ob;
+      if (oa !== undefined) return -1;
+      if (ob !== undefined) return 1;
+      return a.route.localeCompare(b.route, "ja");
+    });
+}
+
+export function filterDeparturesByRoutes(departures, enabledRoutes) {
+  if (!Array.isArray(departures)) return [];
+  if (!Array.isArray(enabledRoutes) || enabledRoutes.length === 0) return departures;
+  const allowed = new Set(enabledRoutes);
+  return departures.filter((dep) => allowed.has(dep.route));
+}
+
 export function resolveFallbackStop(settings, stopsMap, stops) {
   if (settings?.lastStop && stopsMap?.has(settings.lastStop)) {
     return settings.lastStop;
@@ -336,6 +390,7 @@ function loadSettings() {
       delete parsed.startupMode;
       delete parsed.dayOverride;
       state.settings = { ...DEFAULT_SETTINGS, ...parsed };
+      state.settings.enabledRoutes = normalizeEnabledRoutes(state.settings.enabledRoutes);
     }
   } catch {
     state.settings = { ...DEFAULT_SETTINGS };
@@ -509,6 +564,25 @@ function renderControls() {
       gpsOpt.textContent = getGpsOptionLabel();
     }
     locSelect.value = state.anchor;
+  }
+
+  const activeFilterBar = document.getElementById("active-route-filter");
+  const badgesContainer = document.getElementById("active-route-badges");
+  if (activeFilterBar && badgesContainer) {
+    const enabled = state.settings.enabledRoutes;
+    if (!Array.isArray(enabled) || enabled.length === 0) {
+      activeFilterBar.hidden = true;
+      badgesContainer.textContent = "";
+    } else {
+      activeFilterBar.hidden = false;
+      badgesContainer.textContent = "";
+      for (const route of enabled) {
+        const badge = document.createElement("span");
+        badge.className = `route-badge ${getRouteBadgeClass(route)}`;
+        badge.textContent = route;
+        badgesContainer.appendChild(badge);
+      }
+    }
   }
 }
 
@@ -833,7 +907,8 @@ function renderStops() {
 
   let list = state.stops
     .map((stop) => {
-      const deps = byStop[stop.name] || [];
+      const rawDeps = byStop[stop.name] || [];
+      const deps = filterDeparturesByRoutes(rawDeps, state.settings.enabledRoutes);
       const boardable = deps.filter((d) => !d.isLast);
       const distance = anchor ? haversineMeters(anchor.lat, anchor.lng, stop.lat, stop.lng) : null;
       return { ...stop, deps, boardableCount: boardable.length, distance };
@@ -848,7 +923,9 @@ function renderStops() {
   if (list.length === 0) {
     const empty = document.createElement("p");
     empty.className = "loading-msg";
-    empty.textContent = "該当するバス停がありません。";
+    empty.textContent = Array.isArray(state.settings.enabledRoutes)
+      ? "選択中の路線に該当するバス停がありません。"
+      : "該当するバス停がありません。";
     container.appendChild(empty);
     return;
   }
@@ -979,6 +1056,18 @@ async function checkForTimetableUpdate() {
   }
 }
 
+function updateRouteFilterValidation() {
+  const routesList = document.getElementById("setting-routes-list");
+  const errorEl = document.getElementById("route-filter-error");
+  const saveBtn = document.getElementById("save-settings-btn");
+  if (!routesList) return;
+
+  const checkedCount = routesList.querySelectorAll('input[type="checkbox"]:checked').length;
+  const isInvalid = checkedCount === 0;
+  if (errorEl) errorEl.hidden = !isInvalid;
+  if (saveBtn) saveBtn.disabled = isInvalid;
+}
+
 function populateSettingsDialog() {
   const defaultStopSelect = document.getElementById("setting-default-stop");
   if (defaultStopSelect && defaultStopSelect.options.length === 0) {
@@ -993,6 +1082,38 @@ function populateSettingsDialog() {
   document.getElementById("setting-target-stop").value = state.settings.targetStop;
   document.getElementById("setting-limit").value = String(state.settings.limit);
   document.getElementById("setting-next-count").value = String(state.settings.nextCount);
+
+  const routesList = document.getElementById("setting-routes-list");
+  if (routesList) {
+    routesList.textContent = "";
+    const availableRoutes = getAvailableRoutes(state.timetable);
+    const enabledSet = Array.isArray(state.settings.enabledRoutes)
+      ? new Set(state.settings.enabledRoutes)
+      : null;
+
+    for (const { route, via } of availableRoutes) {
+      const label = document.createElement("label");
+      label.className = "route-check-item";
+
+      const checkbox = document.createElement("input");
+      checkbox.type = "checkbox";
+      checkbox.name = "enabledRoutes";
+      checkbox.value = route;
+      checkbox.checked = enabledSet === null || enabledSet.has(route);
+
+      const badge = document.createElement("span");
+      badge.className = `route-badge ${getRouteBadgeClass(route)}`;
+      badge.textContent = route;
+
+      const viaSpan = document.createElement("span");
+      viaSpan.className = "route-check-via";
+      viaSpan.textContent = getViaLabel({ route, via });
+
+      label.append(checkbox, badge, viaSpan);
+      routesList.appendChild(label);
+    }
+    updateRouteFilterValidation();
+  }
 }
 
 function setupDialogLightDismissFallback(dialog) {
@@ -1114,6 +1235,36 @@ function bindEvents() {
       dialog.showModal();
     });
 
+    document.getElementById("edit-route-filter-btn")?.addEventListener("click", () => {
+      populateSettingsDialog();
+      dialog.showModal();
+    });
+
+    document.getElementById("clear-route-filter-btn")?.addEventListener("click", () => {
+      state.settings.enabledRoutes = null;
+      saveSettings();
+      renderControls();
+      renderStops();
+    });
+
+    document.getElementById("setting-routes-list")?.addEventListener("change", () => {
+      updateRouteFilterValidation();
+    });
+
+    document.getElementById("routes-select-all-btn")?.addEventListener("click", () => {
+      document.querySelectorAll('#setting-routes-list input[type="checkbox"]').forEach((cb) => {
+        cb.checked = true;
+      });
+      updateRouteFilterValidation();
+    });
+
+    document.getElementById("routes-clear-all-btn")?.addEventListener("click", () => {
+      document.querySelectorAll('#setting-routes-list input[type="checkbox"]').forEach((cb) => {
+        cb.checked = false;
+      });
+      updateRouteFilterValidation();
+    });
+
     document.getElementById("close-settings-x")?.addEventListener("click", () => {
       dialog.close("cancel");
     });
@@ -1144,6 +1295,16 @@ function bindEvents() {
       const rv = dialog.returnValue;
       dialog.returnValue = "";
       if (rv !== "save") return;
+
+      const allRouteBoxes = [
+        ...document.querySelectorAll('#setting-routes-list input[type="checkbox"]'),
+      ];
+      if (allRouteBoxes.length > 0) {
+        const selectedRoutes = allRouteBoxes.filter((cb) => cb.checked).map((cb) => cb.value);
+        if (selectedRoutes.length === 0) return;
+        state.settings.enabledRoutes =
+          selectedRoutes.length === allRouteBoxes.length ? null : selectedRoutes;
+      }
 
       const prevDefault = state.settings.defaultStop;
       state.settings.defaultStop = document.getElementById("setting-default-stop").value;

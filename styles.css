@@ -331,6 +331,67 @@ body {
   color: var(--text);
 }
 
+/* Active route filter indicator bar inside top-controls */
+.active-route-filter {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding-top: 0.55rem;
+  border-top: 1px solid var(--border);
+}
+
+.active-route-filter[hidden] {
+  display: none;
+}
+
+.active-route-info {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.active-route-label {
+  font-size: 0.74rem;
+  font-weight: 700;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.active-route-badges {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  flex-wrap: wrap;
+}
+
+.active-route-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  flex-shrink: 0;
+}
+
+.filter-link-btn {
+  min-height: 28px;
+  padding: 0.15rem 0.5rem;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--row-bg);
+  color: var(--text-muted);
+  font-size: 0.74rem;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.filter-link-btn:hover {
+  background: var(--surface-muted);
+  color: var(--primary);
+}
+
 /* Stop cards */
 .stops-grid {
   display: flex;
@@ -637,6 +698,11 @@ body {
   background: var(--primary-hover);
 }
 
+.primary-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
 .secondary-btn {
   border: 1px solid var(--border);
   background: var(--surface-muted);
@@ -689,6 +755,8 @@ dialog::backdrop {
 
 .dialog-body {
   padding: 0.95rem 1.05rem;
+  max-height: calc(100dvh - 6rem);
+  overflow-y: auto;
   display: flex;
   flex-direction: column;
   gap: 0.8rem;
@@ -714,6 +782,92 @@ dialog::backdrop {
   background: var(--bg);
   color: var(--text);
   font-size: 0.86rem;
+}
+
+.route-filter-group {
+  border: none;
+  padding: 0;
+  margin: 0;
+}
+
+.route-filter-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.route-filter-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.route-action-btn {
+  min-height: 26px;
+  padding: 0.12rem 0.5rem;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--row-bg);
+  color: var(--text-muted);
+  font-size: 0.72rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.route-action-btn:hover {
+  background: var(--surface-muted);
+  color: var(--primary);
+}
+
+.route-check-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.4rem;
+}
+
+.route-check-item {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.42rem 0.5rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--row-bg);
+  cursor: pointer;
+  min-width: 0;
+}
+
+.route-check-item:has(input:checked) {
+  border-color: var(--primary);
+  background: var(--accent-soft);
+}
+
+.route-check-item input[type="checkbox"] {
+  margin: 0;
+  flex-shrink: 0;
+  accent-color: var(--primary);
+}
+
+.route-check-via {
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.field-error {
+  margin: 0.15rem 0 0;
+  font-size: 0.75rem;
+  font-weight: 700;
+  color: var(--urgent-text);
+}
+
+.field-error[hidden] {
+  display: none;
 }
 
 .cache-row {

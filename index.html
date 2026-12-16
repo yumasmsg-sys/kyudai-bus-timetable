@@ -64,6 +64,17 @@
         <input type="time" id="sim-time-input" class="sim-time-input" aria-label="仮の時刻">
         <button type="button" id="reset-sim-btn" class="sim-reset-btn">戻す</button>
       </div>
+
+      <div id="active-route-filter" class="active-route-filter" hidden aria-label="表示中の路線絞り込み">
+        <div class="active-route-info">
+          <span class="active-route-label">路線</span>
+          <div id="active-route-badges" class="active-route-badges"></div>
+        </div>
+        <div class="active-route-actions">
+          <button type="button" id="edit-route-filter-btn" class="filter-link-btn">変更</button>
+          <button type="button" id="clear-route-filter-btn" class="filter-link-btn">全路線</button>
+        </div>
+      </div>
     </section>
 
     <section aria-label="バス停と発車時刻">
@@ -121,6 +132,18 @@
         </select>
       </div>
 
+      <fieldset class="field-group route-filter-group">
+        <div class="route-filter-header">
+          <legend class="field-label">表示する路線（系統）</legend>
+          <div class="route-filter-actions">
+            <button type="button" id="routes-select-all-btn" class="route-action-btn">すべて選択</button>
+            <button type="button" id="routes-clear-all-btn" class="route-action-btn">すべて解除</button>
+          </div>
+        </div>
+        <div id="setting-routes-list" class="route-check-grid"></div>
+        <p id="route-filter-error" class="field-error" hidden>1路線以上選択してください</p>
+      </fieldset>
+
       <div class="field-group cache-row">
         <div>
           <span class="field-label">時刻表データ</span>
@@ -131,7 +154,7 @@
 
       <div class="dialog-footer">
         <button type="submit" value="cancel" class="secondary-btn">キャンセル</button>
-        <button type="submit" value="save" class="primary-btn" autofocus>保存</button>
+        <button type="submit" id="save-settings-btn" value="save" class="primary-btn" autofocus>保存</button>
       </div>
     </form>
   </dialog>
