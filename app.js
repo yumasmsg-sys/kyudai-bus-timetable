@@ -47,10 +47,28 @@ const DEFAULT_SETTINGS = {
   defaultStop: "九大学研都市駅",
   lastStop: "",
   targetStop: "九大ビッグオレンジ",
-  limit: 4,
+  returnTargetStop: "九大学研都市駅",
   nextCount: 3,
   enabledRoutes: null,
 };
+
+const FREQUENT_CAMPUS_DESTS = [
+  "九大ビッグオレンジ",
+  "九大中央図書館",
+  "九大イーストゾーン",
+  "九大理学部",
+  "九大工学部",
+  "九大農学部",
+];
+
+const FREQUENT_RETURN_DESTS = [
+  "九大学研都市駅",
+  "周船寺",
+  "学園通",
+  "ゲートウェイ",
+  "横浜西",
+  "元岡郵便局前",
+];
 
 const state = {
   timetable: null,
@@ -306,13 +324,36 @@ function getViaLabel(dep) {
   return dep.via || "";
 }
 
-function formatCountdown(diffMinutes) {
-  if (diffMinutes <= 0) return { text: "まもなく", cls: "cd-urgent" };
-  if (diffMinutes <= 5) return { text: `あと${diffMinutes}分`, cls: "cd-urgent" };
-  if (diffMinutes < 60) return { text: `あと${diffMinutes}分`, cls: "cd-normal" };
-  const h = Math.floor(diffMinutes / 60);
-  const m = diffMinutes % 60;
-  return { text: `${h}時間${m}分後`, cls: "cd-normal" };
+export function orderStopsForDirection(stops, stopsOrder, dirKey) {
+  if (!Array.isArray(stops)) return [];
+  const orderList = Array.isArray(stopsOrder) ? stopsOrder : [];
+  const orderIndex = new Map(orderList.map((name, idx) => [name, idx]));
+  const fallbackRank = dirKey === "to_station" ? -1 : Infinity;
+  return [...stops].sort((a, b) => {
+    const ia = orderIndex.has(a.name) ? orderIndex.get(a.name) : fallbackRank;
+    const ib = orderIndex.has(b.name) ? orderIndex.get(b.name) : fallbackRank;
+    return dirKey === "to_station" ? ib - ia : ia - ib;
+  });
+}
+
+export function resolveFocusStopName(renderedStops, anchor) {
+  if (!Array.isArray(renderedStops) || renderedStops.length === 0) return null;
+  if (typeof anchor === "string" && anchor.startsWith("stop:")) {
+    const targetName = anchor.slice(5);
+    if (renderedStops.some((s) => s.name === targetName)) {
+      return targetName;
+    }
+  }
+  let bestStop = renderedStops[0];
+  let bestDist = bestStop.distance ?? Infinity;
+  for (const stop of renderedStops) {
+    const d = stop.distance ?? Infinity;
+    if (d < bestDist) {
+      bestDist = d;
+      bestStop = stop;
+    }
+  }
+  return bestStop?.name || null;
 }
 
 export function getRouteGroup(route) {
@@ -514,6 +555,89 @@ function populateLocationSelect() {
   select.value = state.anchor;
 }
 
+function populateDestinationSelect(forceRebuild = false) {
+  const select = document.getElementById("destination-select");
+  if (!select || state.stops.length === 0) return;
+
+  const dirKey = state.travelMode;
+  const targetVal =
+    dirKey === "to_kyudai"
+      ? state.settings.targetStop || "九大ビッグオレンジ"
+      : state.settings.returnTargetStop || "九大学研都市駅";
+
+  if (forceRebuild || select.dataset.mode !== dirKey || select.options.length === 0) {
+    select.textContent = "";
+    select.dataset.mode = dirKey;
+
+    if (dirKey === "to_kyudai") {
+      const campusGroup = document.createElement("optgroup");
+      campusGroup.label = "九大キャンパス内";
+      const used = new Set();
+
+      for (const name of FREQUENT_CAMPUS_DESTS) {
+        const stop = state.stopsMap.get(name);
+        if (!stop) continue;
+        used.add(stop.name);
+        const opt = document.createElement("option");
+        opt.value = stop.name;
+        opt.textContent = stop.name;
+        campusGroup.appendChild(opt);
+      }
+
+      for (const stop of state.stops) {
+        if (used.has(stop.name) || stop.area !== "campus") continue;
+        used.add(stop.name);
+        const opt = document.createElement("option");
+        opt.value = stop.name;
+        opt.textContent = stop.name;
+        campusGroup.appendChild(opt);
+      }
+      select.appendChild(campusGroup);
+
+      const otherGroup = document.createElement("optgroup");
+      otherGroup.label = "その他のバス停";
+      for (const stop of state.stops) {
+        if (used.has(stop.name)) continue;
+        const opt = document.createElement("option");
+        opt.value = stop.name;
+        opt.textContent = stop.name;
+        otherGroup.appendChild(opt);
+      }
+      select.appendChild(otherGroup);
+    } else {
+      const freqGroup = document.createElement("optgroup");
+      freqGroup.label = "よく使う目的地";
+      const used = new Set();
+
+      for (const name of FREQUENT_RETURN_DESTS) {
+        const stop = state.stopsMap.get(name);
+        if (!stop) continue;
+        used.add(stop.name);
+        const opt = document.createElement("option");
+        opt.value = stop.name;
+        opt.textContent = stop.name;
+        freqGroup.appendChild(opt);
+      }
+      select.appendChild(freqGroup);
+
+      const otherGroup = document.createElement("optgroup");
+      otherGroup.label = "その他のバス停";
+      for (const stop of state.stops) {
+        if (used.has(stop.name)) continue;
+        const opt = document.createElement("option");
+        opt.value = stop.name;
+        opt.textContent = stop.name;
+        otherGroup.appendChild(opt);
+      }
+      select.appendChild(otherGroup);
+    }
+  }
+
+  if (state.stopsMap.has(targetVal)) {
+    select.value = targetVal;
+  }
+}
+
 function renderControls() {
   const { dayType } = getEffectiveContext(state);
   const dayLabel = dayType === "weekday" ? "平日" : "土日祝";
@@ -567,6 +691,8 @@ function renderControls() {
     }
     locSelect.value = state.anchor;
   }
+
+  populateDestinationSelect();
 
   const activeFilterBar = document.getElementById("active-route-filter");
   const badgesContainer = document.getElementById("active-route-badges");
@@ -633,16 +759,14 @@ function createHourTable(departures, effectiveMinutes) {
 }
 
 /**
- * Render one departure row (no duration displayed).
+ * Render one departure row (compact layout without countdown or destination name).
  */
 function createBusRow({
   dep,
   arrival,
-  effectiveMinutes,
   isDeadline = false,
   isPrimary = false,
   isLatePreview = false,
-  showStopAsStation = false,
 }) {
   const li = document.createElement("li");
   li.className = "bus-row";
@@ -665,12 +789,7 @@ function createBusRow({
     const arrTime = document.createElement("span");
     arrTime.className = "bus-arr-time";
     arrTime.textContent = `→ ${arrival.time}着`;
-
-    const arrPlace = document.createElement("span");
-    arrPlace.className = "bus-arr-stop";
-    arrPlace.textContent = showStopAsStation ? "学研都市駅" : arrival.shortStop;
-
-    timeLine.append(arrTime, arrPlace);
+    timeLine.appendChild(arrTime);
   } else {
     const destOnly = document.createElement("span");
     destOnly.className = "bus-arr-stop";
@@ -693,29 +812,17 @@ function createBusRow({
   viaLine.appendChild(viaText);
 
   leftCol.append(timeLine, viaLine);
+  li.appendChild(leftCol);
 
-  const rightCol = document.createElement("div");
-  rightCol.className = "bus-right";
-
-  if (isDeadline) {
+  if (isDeadline || isLatePreview) {
+    const rightCol = document.createElement("div");
+    rightCol.className = "bus-right";
     const tag = document.createElement("span");
-    tag.className = "deadline-badge";
-    tag.textContent = "最終ライン";
+    tag.className = isDeadline ? "deadline-badge" : "late-badge";
+    tag.textContent = isDeadline ? "最終" : "開始後着";
     rightCol.appendChild(tag);
-  } else if (isLatePreview) {
-    const tag = document.createElement("span");
-    tag.className = "late-badge";
-    tag.textContent = "開始後着";
-    rightCol.appendChild(tag);
+    li.appendChild(rightCol);
   }
-
-  const cd = formatCountdown(dep.min - effectiveMinutes);
-  const cdEl = document.createElement("span");
-  cdEl.className = `countdown-text ${cd.cls}`;
-  cdEl.textContent = cd.text;
-  rightCol.appendChild(cdEl);
-
-  li.append(leftCol, rightCol);
 
   return li;
 }
@@ -846,12 +953,12 @@ function renderGoingCardBody(card, stop, dirData, dayType, effectiveMinutes) {
   const ul = document.createElement("ul");
   ul.className = "bus-rows";
   upcoming.forEach((dep, idx) => {
-    const arrival = resolveTargetArrival(tripIndex.get(dep.tripId), targetStop);
+    const rawArr = resolveTargetArrival(tripIndex.get(dep.tripId), targetStop);
+    const arrival = rawArr && rawArr.min > dep.min ? rawArr : null;
     ul.appendChild(
       createBusRow({
         dep,
         arrival,
-        effectiveMinutes,
         isPrimary: idx === 0,
       })
     );
@@ -861,6 +968,7 @@ function renderGoingCardBody(card, stop, dirData, dayType, effectiveMinutes) {
 
 function renderReturnCardBody(card, stop, dirData, dayType, effectiveMinutes) {
   const tripIndex = getTripIndex(dayType, "to_station");
+  const targetStop = state.settings.returnTargetStop || "九大学研都市駅";
   const { upcoming } = findUpcomingDepartures(
     dirData,
     effectiveMinutes,
@@ -878,26 +986,34 @@ function renderReturnCardBody(card, stop, dirData, dayType, effectiveMinutes) {
   const ul = document.createElement("ul");
   ul.className = "bus-rows";
   upcoming.forEach((dep, idx) => {
-    const tripStops = tripIndex.get(dep.tripId);
-    const stationHit = tripStops?.get("九大学研都市駅");
-    const arrival = stationHit
-      ? { min: stationHit.min, time: stationHit.time, stopName: "九大学研都市駅", shortStop: "学研都市駅" }
-      : null;
+    const rawArr = resolveTargetArrival(tripIndex.get(dep.tripId), targetStop);
+    const arrival = rawArr && rawArr.min > dep.min ? rawArr : null;
 
     ul.appendChild(
       createBusRow({
         dep,
         arrival,
-        effectiveMinutes,
         isPrimary: idx === 0,
-        showStopAsStation: true,
       })
     );
   });
   card.appendChild(ul);
 }
 
-function renderStops() {
+function scrollToStopCard(stopName) {
+  if (!stopName) return;
+  requestAnimationFrame(() => {
+    const cards = document.querySelectorAll("#stops-container .stop-card");
+    const targetCard = [...cards].find((c) => c.dataset.stopName === stopName);
+    if (!targetCard) return;
+    const headerH = document.querySelector(".app-header")?.getBoundingClientRect().height || 0;
+    const controlsH = document.querySelector(".top-controls")?.getBoundingClientRect().height || 0;
+    const top = targetCard.getBoundingClientRect().top + window.scrollY - (headerH + 8 + controlsH + 10);
+    window.scrollTo({ top: Math.max(0, top), behavior: "auto" });
+  });
+}
+
+function renderStops({ scrollToFocus = false } = {}) {
   const container = document.getElementById("stops-container");
   if (!container || !state.timetable) return;
 
@@ -907,7 +1023,7 @@ function renderStops() {
   const byStop = dirSchedule?.byStop || {};
   const anchor = getAnchorCoordinates();
 
-  let list = state.stops
+  const filtered = state.stops
     .map((stop) => {
       const rawDeps = byStop[stop.name] || [];
       const deps = filterDeparturesByRoutes(rawDeps, state.settings.enabledRoutes);
@@ -917,8 +1033,8 @@ function renderStops() {
     })
     .filter((s) => s.boardableCount > 0);
 
-  list.sort((a, b) => (a.distance ?? 0) - (b.distance ?? 0));
-  list = list.slice(0, state.settings.limit);
+  const list = orderStopsForDirection(filtered, state.timetable.stopsOrder, dirKey);
+  const focusStopName = resolveFocusStopName(list, state.anchor);
 
   container.textContent = "";
 
@@ -935,6 +1051,10 @@ function renderStops() {
   list.forEach((stop) => {
     const card = document.createElement("article");
     card.className = "stop-card";
+    card.dataset.stopName = stop.name;
+    if (stop.name === focusStopName) {
+      card.classList.add("is-focus-stop");
+    }
 
     const header = document.createElement("div");
     header.className = "stop-header";
@@ -966,6 +1086,10 @@ function renderStops() {
     card.appendChild(details);
     container.appendChild(card);
   });
+
+  if (scrollToFocus && focusStopName) {
+    scrollToStopCard(focusStopName);
+  }
 }
 
 function renderMeta() {
@@ -991,7 +1115,7 @@ function requestGps({ isStartup = false } = {}) {
     }
     syncAutoContext();
     renderControls();
-    renderStops();
+    renderStops({ scrollToFocus: true });
   };
 
   if (!("geolocation" in navigator)) {
@@ -1017,7 +1141,7 @@ function requestGps({ isStartup = false } = {}) {
       }
       syncAutoContext();
       renderControls();
-      renderStops();
+      renderStops({ scrollToFocus: true });
     },
     (err) => {
       state.gpsLoading = false;
@@ -1082,7 +1206,6 @@ function populateSettingsDialog() {
   }
   document.getElementById("setting-default-stop").value = state.settings.defaultStop;
   document.getElementById("setting-target-stop").value = state.settings.targetStop;
-  document.getElementById("setting-limit").value = String(state.settings.limit);
   document.getElementById("setting-next-count").value = String(state.settings.nextCount);
 
   const routesList = document.getElementById("setting-routes-list");
@@ -1149,6 +1272,18 @@ function bindEvents() {
     }
     syncAutoContext();
     renderControls();
+    renderStops({ scrollToFocus: true });
+  });
+
+  document.getElementById("destination-select")?.addEventListener("change", (e) => {
+    const val = e.target.value;
+    if (!val) return;
+    if (state.travelMode === "to_kyudai") {
+      state.settings.targetStop = val;
+    } else {
+      state.settings.returnTargetStop = val;
+    }
+    saveSettings();
     renderStops();
   });
 
@@ -1205,7 +1340,7 @@ function bindEvents() {
       state.travelMode = btn.dataset.mode;
       state.travelModeManual = true;
       renderControls();
-      renderStops();
+      renderStops({ scrollToFocus: true });
     });
   });
 
@@ -1223,9 +1358,10 @@ function bindEvents() {
     document.getElementById("update-banner").hidden = true;
     renderMeta();
     populateLocationSelect();
+    populateDestinationSelect(true);
     syncAutoContext();
     renderControls();
-    renderStops();
+    renderStops({ scrollToFocus: true });
   });
 
   const dialog = document.getElementById("settings-dialog");
@@ -1279,9 +1415,10 @@ function bindEvents() {
         await loadData(true);
         renderMeta();
         populateLocationSelect();
+        populateDestinationSelect(true);
         syncAutoContext();
         renderControls();
-        renderStops();
+        renderStops({ scrollToFocus: true });
         btn.textContent = "更新完了";
       } catch {
         btn.textContent = "取得失敗";
@@ -1311,7 +1448,6 @@ function bindEvents() {
       const prevDefault = state.settings.defaultStop;
       state.settings.defaultStop = document.getElementById("setting-default-stop").value;
       state.settings.targetStop = document.getElementById("setting-target-stop").value;
-      state.settings.limit = Number(document.getElementById("setting-limit").value);
       state.settings.nextCount = Number(document.getElementById("setting-next-count").value);
       saveSettings();
 
@@ -1323,7 +1459,7 @@ function bindEvents() {
       state.periodManual = false;
       syncAutoContext();
       renderControls();
-      renderStops();
+      renderStops({ scrollToFocus: true });
     });
   }
 }
@@ -1354,9 +1490,10 @@ async function init() {
     state.anchor = `stop:${initialStop}`;
     renderMeta();
     populateLocationSelect();
+    populateDestinationSelect(true);
     syncAutoContext();
     renderControls();
-    renderStops();
+    renderStops({ scrollToFocus: true });
 
     requestGps({ isStartup: true });
     checkForTimetableUpdate();

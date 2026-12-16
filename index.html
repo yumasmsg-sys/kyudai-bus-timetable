@@ -48,12 +48,18 @@
         <button type="button" class="period-btn" data-period="none">次の便</button>
       </div>
 
-      <div class="location-select-wrap">
-        <svg class="location-pin-icon" aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"></path>
-          <circle cx="12" cy="10" r="3"></circle>
-        </svg>
-        <select id="location-select" class="location-select" aria-label="いまの場所を選択"></select>
+      <div class="route-selectors">
+        <div class="route-track" aria-hidden="true">
+          <span class="route-dot-origin"></span>
+          <span class="route-connector"></span>
+          <svg class="route-pin-dest" width="16" height="16" viewBox="0 0 24 24" fill="#ea4335">
+            <path d="M12 2C8.13 2 5 5.13 5 9c0 5.25 7 13 7 13s7-7.75 7-13c0-3.87-3.13-7-7-7zm0 9.5a2.5 2.5 0 1 1 0-5 2.5 2.5 0 0 1 0 5z"/>
+          </svg>
+        </div>
+        <div class="route-inputs">
+          <select id="location-select" class="location-select" aria-label="いまの場所を選択"></select>
+          <select id="destination-select" class="location-select" aria-label="目的地を選択"></select>
+        </div>
       </div>
 
       <div id="sim-datetime-panel" class="sim-datetime-panel" hidden aria-label="仮の曜日と時刻">
@@ -110,16 +116,6 @@
           <option value="九大理学部">九大理学部</option>
           <option value="九大工学部">九大工学部</option>
           <option value="九大農学部">九大農学部</option>
-        </select>
-      </div>
-
-      <div class="field-group">
-        <label for="setting-limit">表示するバス停数</label>
-        <select id="setting-limit" name="limit">
-          <option value="3">3 件</option>
-          <option value="4">4 件</option>
-          <option value="6">6 件</option>
-          <option value="99">すべて</option>
         </select>
       </div>
 
