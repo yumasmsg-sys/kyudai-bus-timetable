@@ -68,20 +68,32 @@ body {
   gap: 0.4rem;
 }
 
-.day-toggle-btn {
+.datetime-mode-btn {
   min-height: 32px;
-  padding: 0.2rem 0.65rem;
+  padding: 0.2rem 0.7rem;
   border-radius: 999px;
   border: 1px solid rgba(255, 255, 255, 0.28);
   background: rgba(255, 255, 255, 0.14);
   color: #ffffff;
   font-size: 0.76rem;
   font-weight: 700;
+  font-variant-numeric: tabular-nums;
   cursor: pointer;
+  white-space: nowrap;
 }
 
-.day-toggle-btn:hover {
+.datetime-mode-btn:hover {
   background: rgba(255, 255, 255, 0.24);
+}
+
+.datetime-mode-btn.is-active {
+  background: #ffffff;
+  border-color: #ffffff;
+  color: var(--primary);
+}
+
+.datetime-mode-btn.is-active:hover {
+  background: #f1f5f9;
 }
 
 .icon-btn {
@@ -262,6 +274,61 @@ body {
   color: var(--text);
   font-size: 0.86rem;
   font-weight: 700;
+}
+
+/* Integrated simulated datetime row inside top-controls */
+.sim-datetime-panel {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding-top: 0.55rem;
+  border-top: 1px solid var(--border);
+}
+
+.sim-datetime-panel[hidden] {
+  display: none;
+}
+
+.sim-day-seg {
+  flex: 1 1 auto;
+}
+
+.sim-day-seg .seg-btn {
+  min-height: 32px;
+  padding: 0.2rem 0.45rem;
+  font-size: 0.8rem;
+}
+
+.sim-time-input {
+  flex: 0 0 auto;
+  min-height: 36px;
+  padding: 0.2rem 0.5rem;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  background: var(--row-bg);
+  color: var(--text);
+  font-size: 0.88rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.sim-reset-btn {
+  flex: 0 0 auto;
+  min-height: 36px;
+  padding: 0.2rem 0.6rem;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 0.78rem;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.sim-reset-btn:hover {
+  background: var(--surface-muted);
+  color: var(--text);
 }
 
 /* Stop cards */
@@ -686,6 +753,11 @@ dialog::backdrop {
 }
 
 @media (max-width: 420px) {
+  .datetime-mode-btn {
+    padding: 0.18rem 0.58rem;
+    font-size: 0.72rem;
+  }
+
   .bus-row {
     gap: 0.55rem;
     padding: 0.55rem 0.62rem;

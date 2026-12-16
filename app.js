@@ -1,5 +1,4 @@
 const STORAGE_KEY = "kyudai_bus_settings_v2";
-const LAST_GPS_KEY = "kyudai_bus_last_gps_v1";
 
 export const CLASS_PERIODS = [
   { id: "p1", label: "1限", time: "8:40", min: 520 },
@@ -45,12 +44,11 @@ const SHORT_VIA_MAP = {
 };
 
 const DEFAULT_SETTINGS = {
-  startupMode: "gps",
   defaultStop: "九大学研都市駅",
+  lastStop: "",
   targetStop: "九大ビッグオレンジ",
   limit: 4,
   nextCount: 3,
-  dayOverride: "auto",
 };
 
 const state = {
@@ -62,11 +60,15 @@ const state = {
   gps: null,
   gpsError: "",
   gpsLoading: false,
+  userSelectedDuringLoad: false,
   anchor: "gps",
   travelMode: "to_kyudai",
   travelModeManual: false,
   selectedPeriod: null,
   periodManual: false,
+  simEnabled: false,
+  simDayType: "weekday",
+  simTime: "",
   expandedStops: new Set(),
 };
 
@@ -139,6 +141,31 @@ export function isJapaneseHoliday(date) {
     if (prev.getDay() === 0) return true;
   }
   return false;
+}
+
+export function getEffectiveNow(simTimeStr = null, baseNow = new Date()) {
+  if (typeof simTimeStr !== "string" || !/^\d{1,2}:\d{2}$/.test(simTimeStr)) {
+    return baseNow;
+  }
+  const [hStr, mStr] = simTimeStr.split(":");
+  const h = Number(hStr);
+  const m = Number(mStr);
+  if (!Number.isInteger(h) || !Number.isInteger(m) || h < 0 || h > 23 || m < 0 || m > 59) {
+    return baseNow;
+  }
+  const d = new Date(baseNow);
+  d.setHours(h, m, 0, 0);
+  return d;
+}
+
+export function getEffectiveContext(
+  { simEnabled = false, simDayType = "weekday", simTime = "" } = {},
+  baseNow = new Date()
+) {
+  if (!simEnabled) {
+    return getServiceContext(baseNow, "auto");
+  }
+  return getServiceContext(getEffectiveNow(simTime, baseNow), simDayType || "weekday");
 }
 
 export function getServiceContext(now = new Date(), dayOverride = "auto") {
@@ -287,40 +314,31 @@ function formatCountdown(diffMinutes) {
   return { text: `${h}時間${m}分後`, cls: "cd-normal" };
 }
 
+export function resolveFallbackStop(settings, stopsMap, stops) {
+  if (settings?.lastStop && stopsMap?.has(settings.lastStop)) {
+    return settings.lastStop;
+  }
+  if (settings?.defaultStop && stopsMap?.has(settings.defaultStop)) {
+    return settings.defaultStop;
+  }
+  return stops?.[0]?.name || "九大学研都市駅";
+}
+
 function loadSettings() {
   try {
     const raw = localStorage.getItem(STORAGE_KEY) || localStorage.getItem("kyudai_bus_settings_v1");
     if (raw) {
       const parsed = JSON.parse(raw);
-      if (parsed.startupMode === "favorites") {
-        parsed.startupMode = "gps";
-      }
       if (parsed.targetStop === "center_zone") {
         parsed.targetStop = "九大ビッグオレンジ";
       }
       delete parsed.theme;
+      delete parsed.startupMode;
+      delete parsed.dayOverride;
       state.settings = { ...DEFAULT_SETTINGS, ...parsed };
     }
   } catch {
     state.settings = { ...DEFAULT_SETTINGS };
-  }
-
-  try {
-    const gpsRaw = localStorage.getItem(LAST_GPS_KEY);
-    if (gpsRaw) {
-      const parsed = JSON.parse(gpsRaw);
-      if (Number.isFinite(parsed.lat) && Number.isFinite(parsed.lng)) {
-        state.gps = parsed;
-      }
-    }
-  } catch {
-    state.gps = null;
-  }
-
-  if (state.settings.startupMode === "saved_stop") {
-    state.anchor = `stop:${state.settings.defaultStop}`;
-  } else {
-    state.anchor = "gps";
   }
 }
 
@@ -337,7 +355,8 @@ function getAnchorCoordinates() {
         isGps: true,
       };
     }
-    const fallback = state.stopsMap.get(state.settings.defaultStop) || state.stops[0];
+    const fallbackName = resolveFallbackStop(state.settings, state.stopsMap, state.stops);
+    const fallback = state.stopsMap.get(fallbackName);
     return fallback
       ? {
           lat: fallback.lat,
@@ -384,7 +403,7 @@ function syncAutoContext() {
     state.travelMode = inferTravelMode(nearest);
   }
   if (!state.periodManual) {
-    const { dayType, effectiveMinutes } = getServiceContext(new Date(), state.settings.dayOverride);
+    const { dayType, effectiveMinutes } = getEffectiveContext(state);
     state.selectedPeriod = selectDefaultPeriod(effectiveMinutes, dayType);
   }
 }
@@ -396,9 +415,7 @@ function getActivePeriodObj() {
 
 function getGpsOptionLabel() {
   if (state.gpsLoading) return "現在地を取得中…";
-  if (state.gps) return "現在地（GPS）";
-  const fallback = SHORT_STOP_MAP[state.settings.defaultStop] || state.settings.defaultStop;
-  return `現在地（未取得・${fallback}）`;
+  return "現在地（GPS）";
 }
 
 function populateLocationSelect() {
@@ -441,11 +458,37 @@ function populateLocationSelect() {
 }
 
 function renderControls() {
-  const { dayType } = getServiceContext(new Date(), state.settings.dayOverride);
-  const dayShortEl = document.getElementById("day-badge-short");
-  if (dayShortEl) {
-    const base = dayType === "weekday" ? "平日" : "土日祝";
-    dayShortEl.textContent = state.settings.dayOverride === "auto" ? base : `${base}・固定`;
+  const { dayType } = getEffectiveContext(state);
+  const dayLabel = dayType === "weekday" ? "平日" : "土日祝";
+
+  const modeBtn = document.getElementById("datetime-mode-btn");
+  if (modeBtn) {
+    const text = state.simEnabled
+      ? `仮 ${dayLabel} ${state.simTime || "--:--"}`
+      : `現在・${dayLabel}`;
+    const span = modeBtn.querySelector("span");
+    if (span) {
+      span.textContent = text;
+    } else {
+      modeBtn.textContent = text;
+    }
+    modeBtn.classList.toggle("is-active", state.simEnabled);
+    modeBtn.setAttribute("aria-pressed", String(state.simEnabled));
+    modeBtn.setAttribute("aria-expanded", String(state.simEnabled));
+  }
+
+  const simPanel = document.getElementById("sim-datetime-panel");
+  if (simPanel) {
+    simPanel.hidden = !state.simEnabled;
+  }
+
+  document.querySelectorAll("[data-sim-day]").forEach((btn) => {
+    btn.setAttribute("aria-pressed", String(btn.dataset.simDay === state.simDayType));
+  });
+
+  const simInput = document.getElementById("sim-time-input");
+  if (simInput && state.simTime && simInput.value !== state.simTime) {
+    simInput.value = state.simTime;
   }
 
   document.querySelectorAll("[data-mode]").forEach((btn) => {
@@ -782,7 +825,7 @@ function renderStops() {
   const container = document.getElementById("stops-container");
   if (!container || !state.timetable) return;
 
-  const { dayType, effectiveMinutes } = getServiceContext(new Date(), state.settings.dayOverride);
+  const { dayType, effectiveMinutes } = getEffectiveContext(state);
   const dirKey = state.travelMode;
   const dirSchedule = state.timetable.schedules[dayType]?.[dirKey];
   const byStop = dirSchedule?.byStop || {};
@@ -859,10 +902,22 @@ function renderMeta() {
   }
 }
 
-function requestGps() {
+function requestGps({ isStartup = false } = {}) {
+  const applyFallback = () => {
+    state.gps = null;
+    if (!(isStartup && state.userSelectedDuringLoad)) {
+      const fallbackStop = resolveFallbackStop(state.settings, state.stopsMap, state.stops);
+      state.anchor = `stop:${fallbackStop}`;
+      state.travelModeManual = false;
+    }
+    syncAutoContext();
+    renderControls();
+    renderStops();
+  };
+
   if (!("geolocation" in navigator)) {
     state.gpsError = "GPS非対応";
-    renderControls();
+    applyFallback();
     return;
   }
   state.gpsLoading = true;
@@ -877,9 +932,10 @@ function requestGps() {
         lng: pos.coords.longitude,
         updatedAt: Date.now(),
       };
-      localStorage.setItem(LAST_GPS_KEY, JSON.stringify(state.gps));
-      state.anchor = "gps";
-      state.travelModeManual = false;
+      if (!(isStartup && state.userSelectedDuringLoad)) {
+        state.anchor = "gps";
+        state.travelModeManual = false;
+      }
       syncAutoContext();
       renderControls();
       renderStops();
@@ -887,9 +943,7 @@ function requestGps() {
     (err) => {
       state.gpsLoading = false;
       state.gpsError = err.code === 1 ? "位置情報の利用が未許可" : "現在地を取得不可";
-      syncAutoContext();
-      renderControls();
-      renderStops();
+      applyFallback();
     },
     { enableHighAccuracy: true, timeout: 8000, maximumAge: 60000 }
   );
@@ -935,12 +989,10 @@ function populateSettingsDialog() {
       defaultStopSelect.appendChild(opt);
     }
   }
-  document.getElementById("setting-startup-mode").value = state.settings.startupMode;
   document.getElementById("setting-default-stop").value = state.settings.defaultStop;
   document.getElementById("setting-target-stop").value = state.settings.targetStop;
   document.getElementById("setting-limit").value = String(state.settings.limit);
   document.getElementById("setting-next-count").value = String(state.settings.nextCount);
-  document.getElementById("setting-day-override").value = state.settings.dayOverride;
 }
 
 function setupDialogLightDismissFallback(dialog) {
@@ -960,26 +1012,66 @@ function setupDialogLightDismissFallback(dialog) {
 
 function bindEvents() {
   document.getElementById("location-select")?.addEventListener("change", (e) => {
-    state.anchor = e.target.value;
+    state.userSelectedDuringLoad = true;
+    const val = e.target.value;
+    state.anchor = val;
     state.travelModeManual = false;
-    if (state.anchor === "gps") {
-      if (!state.gps) {
-        requestGps();
-        return;
-      }
-      requestGps();
+    if (val === "gps") {
+      requestGps({ isStartup: false });
+      return;
+    }
+    if (val.startsWith("stop:")) {
+      state.settings.lastStop = val.slice(5);
+      saveSettings();
     }
     syncAutoContext();
     renderControls();
     renderStops();
   });
 
-  document.getElementById("day-toggle-btn")?.addEventListener("click", () => {
-    const order = ["auto", "weekday", "holiday"];
-    const next = order[(order.indexOf(state.settings.dayOverride) + 1) % order.length];
-    state.settings.dayOverride = next;
+  document.getElementById("datetime-mode-btn")?.addEventListener("click", () => {
+    if (!state.simEnabled) {
+      const now = new Date();
+      const realCtx = getServiceContext(now, "auto");
+      state.simDayType = realCtx.dayType;
+      const hh = String(now.getHours()).padStart(2, "0");
+      const mm = String(now.getMinutes()).padStart(2, "0");
+      state.simTime = `${hh}:${mm}`;
+      state.simEnabled = true;
+    } else {
+      state.simEnabled = false;
+    }
     state.periodManual = false;
-    saveSettings();
+    syncAutoContext();
+    renderControls();
+    renderStops();
+  });
+
+  document.querySelectorAll("[data-sim-day]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.simDayType = btn.dataset.simDay;
+      state.periodManual = false;
+      syncAutoContext();
+      renderControls();
+      renderStops();
+    });
+  });
+
+  const handleSimTimeChange = (e) => {
+    if (!e.target.value) return;
+    state.simTime = e.target.value;
+    state.simEnabled = true;
+    state.periodManual = false;
+    syncAutoContext();
+    renderControls();
+    renderStops();
+  };
+  document.getElementById("sim-time-input")?.addEventListener("input", handleSimTimeChange);
+  document.getElementById("sim-time-input")?.addEventListener("change", handleSimTimeChange);
+
+  document.getElementById("reset-sim-btn")?.addEventListener("click", () => {
+    state.simEnabled = false;
+    state.periodManual = false;
     syncAutoContext();
     renderControls();
     renderStops();
@@ -1053,18 +1145,15 @@ function bindEvents() {
       dialog.returnValue = "";
       if (rv !== "save") return;
 
-      state.settings.startupMode = document.getElementById("setting-startup-mode").value;
+      const prevDefault = state.settings.defaultStop;
       state.settings.defaultStop = document.getElementById("setting-default-stop").value;
       state.settings.targetStop = document.getElementById("setting-target-stop").value;
       state.settings.limit = Number(document.getElementById("setting-limit").value);
       state.settings.nextCount = Number(document.getElementById("setting-next-count").value);
-      state.settings.dayOverride = document.getElementById("setting-day-override").value;
       saveSettings();
 
-      if (state.settings.startupMode === "saved_stop") {
+      if (!state.gps && (!state.settings.lastStop || state.anchor === `stop:${prevDefault}`)) {
         state.anchor = `stop:${state.settings.defaultStop}`;
-      } else if (!state.anchor.startsWith("stop:")) {
-        state.anchor = "gps";
       }
 
       state.travelModeManual = false;
@@ -1098,15 +1187,15 @@ async function init() {
 
   try {
     await loadData(false);
+    const initialStop = resolveFallbackStop(state.settings, state.stopsMap, state.stops);
+    state.anchor = `stop:${initialStop}`;
     renderMeta();
     populateLocationSelect();
     syncAutoContext();
     renderControls();
     renderStops();
 
-    if (state.settings.startupMode === "gps") {
-      requestGps();
-    }
+    requestGps({ isStartup: true });
     checkForTimetableUpdate();
   } catch (err) {
     const container = document.getElementById("stops-container");

@@ -15,8 +15,8 @@
     <div class="header-inner">
       <h1 class="brand-title">九大線</h1>
       <div class="header-right">
-        <button type="button" id="day-toggle-btn" class="day-toggle-btn" title="ダイヤ種別を切替（自動 → 平日 → 土日祝）">
-          <span id="day-badge-short">平日</span>
+        <button type="button" id="datetime-mode-btn" class="datetime-mode-btn" aria-pressed="false" aria-expanded="false" aria-controls="sim-datetime-panel" title="仮の曜日・時刻を指定して便を確認">
+          <span>現在・平日</span>
         </button>
         <button type="button" id="open-settings-btn" class="icon-btn" aria-label="設定を開く">
           <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
@@ -55,6 +55,15 @@
         </svg>
         <select id="location-select" class="location-select" aria-label="いまの場所を選択"></select>
       </div>
+
+      <div id="sim-datetime-panel" class="sim-datetime-panel" hidden aria-label="仮の曜日と時刻">
+        <div class="segmented sim-day-seg" role="group" aria-label="仮のダイヤ種別">
+          <button type="button" class="seg-btn" data-sim-day="weekday">平日</button>
+          <button type="button" class="seg-btn" data-sim-day="holiday">土日祝</button>
+        </div>
+        <input type="time" id="sim-time-input" class="sim-time-input" aria-label="仮の時刻">
+        <button type="button" id="reset-sim-btn" class="sim-reset-btn">戻す</button>
+      </div>
     </section>
 
     <section aria-label="バス停と発車時刻">
@@ -77,15 +86,7 @@
     </div>
     <form method="dialog" id="settings-form" class="dialog-body">
       <div class="field-group">
-        <label for="setting-startup-mode">起動時の場所</label>
-        <select id="setting-startup-mode" name="startupMode">
-          <option value="gps">現在地（GPS）を優先（未取得時は基準バス停）</option>
-          <option value="saved_stop">常に指定した基準バス停を使用</option>
-        </select>
-      </div>
-
-      <div class="field-group">
-        <label for="setting-default-stop">基準バス停（GPS未取得時）</label>
+        <label for="setting-default-stop">初期の基準バス停（GPS未取得・初回時）</label>
         <select id="setting-default-stop" name="defaultStop"></select>
       </div>
 
@@ -117,15 +118,6 @@
           <option value="2">2 本</option>
           <option value="3">3 本</option>
           <option value="5">5 本</option>
-        </select>
-      </div>
-
-      <div class="field-group">
-        <label for="setting-day-override">ダイヤ種別</label>
-        <select id="setting-day-override" name="dayOverride">
-          <option value="auto">自動判定（祝日・お盆・年末年始対応）</option>
-          <option value="weekday">平日ダイヤに固定</option>
-          <option value="holiday">土日祝ダイヤに固定</option>
         </select>
       </div>
 
