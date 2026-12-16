@@ -43,6 +43,26 @@ const SHORT_VIA_MAP = {
   "4": "学園通（文系）",
 };
 
+const DEFAULT_MODE_SETTINGS = {
+  to_kyudai: {
+    location: "",
+    destination: "九大ビッグオレンジ",
+    enabledRoutes: null,
+  },
+  to_station: {
+    location: "",
+    destination: "九大学研都市駅",
+    enabledRoutes: null,
+  },
+};
+
+function createDefaultModeSettings() {
+  return {
+    to_kyudai: { ...DEFAULT_MODE_SETTINGS.to_kyudai },
+    to_station: { ...DEFAULT_MODE_SETTINGS.to_station },
+  };
+}
+
 const DEFAULT_SETTINGS = {
   defaultStop: "九大学研都市駅",
   lastStop: "",
@@ -50,7 +70,15 @@ const DEFAULT_SETTINGS = {
   returnTargetStop: "九大学研都市駅",
   nextCount: 3,
   enabledRoutes: null,
+  modeSettings: createDefaultModeSettings(),
 };
+
+function createDefaultSettings() {
+  return {
+    ...DEFAULT_SETTINGS,
+    modeSettings: createDefaultModeSettings(),
+  };
+}
 
 const FREQUENT_CAMPUS_DESTS = [
   "九大ビッグオレンジ",
@@ -75,7 +103,7 @@ const state = {
   stops: [],
   stopsMap: new Map(),
   tripIndexCache: new Map(),
-  settings: { ...DEFAULT_SETTINGS },
+  settings: createDefaultSettings(),
   gps: null,
   gpsError: "",
   gpsLoading: false,
@@ -421,6 +449,114 @@ export function resolveFallbackStop(settings, stopsMap, stops) {
   return stops?.[0]?.name || "九大学研都市駅";
 }
 
+export function normalizeSavedLocation(raw) {
+  if (typeof raw !== "string") return "";
+  const trimmed = raw.trim();
+  if (trimmed === "gps") return "gps";
+  if (trimmed.startsWith("stop:") && trimmed.length > 5) {
+    return trimmed;
+  }
+  return "";
+}
+
+export function normalizeModeSettings(rawSettings = {}) {
+  const rawModes =
+    rawSettings?.modeSettings && typeof rawSettings.modeSettings === "object"
+      ? rawSettings.modeSettings
+      : {};
+  const legacyTarget =
+    rawSettings?.targetStop === "center_zone"
+      ? "九大ビッグオレンジ"
+      : rawSettings?.targetStop;
+  const legacyReturnTarget = rawSettings?.returnTargetStop;
+  const legacyRoutes = normalizeEnabledRoutes(rawSettings?.enabledRoutes);
+
+  const normalizeOne = (mode, fallbackDest) => {
+    const rawMode =
+      rawModes[mode] && typeof rawModes[mode] === "object" ? rawModes[mode] : {};
+    const dest =
+      typeof rawMode.destination === "string" && rawMode.destination
+        ? rawMode.destination
+        : fallbackDest;
+    const hasModeRoutes = Object.prototype.hasOwnProperty.call(rawMode, "enabledRoutes");
+    const enabledRoutes = hasModeRoutes
+      ? normalizeEnabledRoutes(rawMode.enabledRoutes)
+      : legacyRoutes
+        ? [...legacyRoutes]
+        : null;
+    return {
+      location: normalizeSavedLocation(rawMode.location),
+      destination: dest,
+      enabledRoutes,
+    };
+  };
+
+  return {
+    to_kyudai: normalizeOne(
+      "to_kyudai",
+      typeof legacyTarget === "string" && legacyTarget
+        ? legacyTarget
+        : DEFAULT_MODE_SETTINGS.to_kyudai.destination
+    ),
+    to_station: normalizeOne(
+      "to_station",
+      typeof legacyReturnTarget === "string" && legacyReturnTarget
+        ? legacyReturnTarget
+        : DEFAULT_MODE_SETTINGS.to_station.destination
+    ),
+  };
+}
+
+export function getModeSettings(settings, mode = "to_kyudai") {
+  const modeKey = mode === "to_station" ? "to_station" : "to_kyudai";
+  if (settings && (!settings.modeSettings || typeof settings.modeSettings !== "object")) {
+    settings.modeSettings = normalizeModeSettings(settings);
+  }
+  if (settings?.modeSettings?.[modeKey]) {
+    return settings.modeSettings[modeKey];
+  }
+  return { ...DEFAULT_MODE_SETTINGS[modeKey] };
+}
+
+export function resolveFallbackStopForMode(mode, settings, stopsMap, stops) {
+  if (mode === "to_station") {
+    if (settings?.lastStop) {
+      const lastStopObj = stopsMap?.get(settings.lastStop);
+      if (lastStopObj?.area === "campus") {
+        return settings.lastStop;
+      }
+    }
+    if (settings?.defaultStop) {
+      const defaultStopObj = stopsMap?.get(settings.defaultStop);
+      if (defaultStopObj?.area === "campus") {
+        return settings.defaultStop;
+      }
+    }
+    if (stopsMap?.has("九大ビッグオレンジ")) {
+      return "九大ビッグオレンジ";
+    }
+  }
+  return resolveFallbackStop(settings, stopsMap, stops);
+}
+
+export function resolveAnchorForMode(mode, settings, stopsMap, stops, hasGps) {
+  const modeCfg = getModeSettings(settings, mode);
+  const savedLoc = normalizeSavedLocation(modeCfg?.location);
+  if (savedLoc === "gps") {
+    return "gps";
+  }
+  if (savedLoc.startsWith("stop:")) {
+    const stopName = savedLoc.slice(5);
+    if (!stopsMap || stopsMap.size === 0 || stopsMap.has(stopName)) {
+      return savedLoc;
+    }
+  }
+  if (hasGps) {
+    return "gps";
+  }
+  return `stop:${resolveFallbackStopForMode(mode, settings, stopsMap, stops)}`;
+}
+
 function loadSettings() {
   try {
     const raw = localStorage.getItem(STORAGE_KEY) || localStorage.getItem("kyudai_bus_settings_v1");
@@ -432,11 +568,18 @@ function loadSettings() {
       delete parsed.theme;
       delete parsed.startupMode;
       delete parsed.dayOverride;
-      state.settings = { ...DEFAULT_SETTINGS, ...parsed };
+      const modeSettings = normalizeModeSettings(parsed);
+      state.settings = {
+        ...createDefaultSettings(),
+        ...parsed,
+        modeSettings,
+      };
+      state.settings.targetStop = modeSettings.to_kyudai.destination;
+      state.settings.returnTargetStop = modeSettings.to_station.destination;
       state.settings.enabledRoutes = normalizeEnabledRoutes(state.settings.enabledRoutes);
     }
   } catch {
-    state.settings = { ...DEFAULT_SETTINGS };
+    state.settings = createDefaultSettings();
   }
 }
 
@@ -453,7 +596,12 @@ function getAnchorCoordinates() {
         isGps: true,
       };
     }
-    const fallbackName = resolveFallbackStop(state.settings, state.stopsMap, state.stops);
+    const fallbackName = resolveFallbackStopForMode(
+      state.travelMode,
+      state.settings,
+      state.stopsMap,
+      state.stops
+    );
     const fallback = state.stopsMap.get(fallbackName);
     return fallback
       ? {
@@ -480,19 +628,24 @@ function getAnchorCoordinates() {
   return null;
 }
 
-function getNearestStopToAnchor() {
-  const anchor = getAnchorCoordinates();
-  if (!anchor || state.stops.length === 0) return null;
+function getNearestStopToCoords(lat, lng) {
+  if (!Number.isFinite(lat) || !Number.isFinite(lng) || state.stops.length === 0) return null;
   let best = null;
   let bestDist = Infinity;
   for (const stop of state.stops) {
-    const d = haversineMeters(anchor.lat, anchor.lng, stop.lat, stop.lng);
+    const d = haversineMeters(lat, lng, stop.lat, stop.lng);
     if (d < bestDist) {
       bestDist = d;
       best = stop;
     }
   }
   return best;
+}
+
+function getNearestStopToAnchor() {
+  const anchor = getAnchorCoordinates();
+  if (!anchor) return null;
+  return getNearestStopToCoords(anchor.lat, anchor.lng);
 }
 
 function syncAutoContext() {
@@ -560,10 +713,7 @@ function populateDestinationSelect(forceRebuild = false) {
   if (!select || state.stops.length === 0) return;
 
   const dirKey = state.travelMode;
-  const targetVal =
-    dirKey === "to_kyudai"
-      ? state.settings.targetStop || "九大ビッグオレンジ"
-      : state.settings.returnTargetStop || "九大学研都市駅";
+  const targetVal = getModeSettings(state.settings, dirKey).destination;
 
   if (forceRebuild || select.dataset.mode !== dirKey || select.options.length === 0) {
     select.textContent = "";
@@ -697,7 +847,7 @@ function renderControls() {
   const activeFilterBar = document.getElementById("active-route-filter");
   const badgesContainer = document.getElementById("active-route-badges");
   if (activeFilterBar && badgesContainer) {
-    const enabled = state.settings.enabledRoutes;
+    const enabled = getModeSettings(state.settings, state.travelMode).enabledRoutes;
     if (!Array.isArray(enabled) || enabled.length === 0) {
       activeFilterBar.hidden = true;
       badgesContainer.textContent = "";
@@ -830,7 +980,7 @@ function createBusRow({
 function renderGoingCardBody(card, stop, dirData, dayType, effectiveMinutes) {
   const tripIndex = getTripIndex(dayType, "to_kyudai");
   const period = getActivePeriodObj();
-  const targetStop = state.settings.targetStop;
+  const targetStop = getModeSettings(state.settings, "to_kyudai").destination;
 
   if (period) {
     const { inTime, nextAfter } = getPeriodDeparturesForStop(
@@ -968,7 +1118,7 @@ function renderGoingCardBody(card, stop, dirData, dayType, effectiveMinutes) {
 
 function renderReturnCardBody(card, stop, dirData, dayType, effectiveMinutes) {
   const tripIndex = getTripIndex(dayType, "to_station");
-  const targetStop = state.settings.returnTargetStop || "九大学研都市駅";
+  const targetStop = getModeSettings(state.settings, "to_station").destination;
   const { upcoming } = findUpcomingDepartures(
     dirData,
     effectiveMinutes,
@@ -1023,10 +1173,12 @@ function renderStops({ scrollToFocus = false } = {}) {
   const byStop = dirSchedule?.byStop || {};
   const anchor = getAnchorCoordinates();
 
+  const activeEnabledRoutes = getModeSettings(state.settings, dirKey).enabledRoutes;
+
   const filtered = state.stops
     .map((stop) => {
       const rawDeps = byStop[stop.name] || [];
-      const deps = filterDeparturesByRoutes(rawDeps, state.settings.enabledRoutes);
+      const deps = filterDeparturesByRoutes(rawDeps, activeEnabledRoutes);
       const boardable = deps.filter((d) => !d.isLast);
       const distance = anchor ? haversineMeters(anchor.lat, anchor.lng, stop.lat, stop.lng) : null;
       return { ...stop, deps, boardableCount: boardable.length, distance };
@@ -1041,7 +1193,7 @@ function renderStops({ scrollToFocus = false } = {}) {
   if (list.length === 0) {
     const empty = document.createElement("p");
     empty.className = "loading-msg";
-    empty.textContent = Array.isArray(state.settings.enabledRoutes)
+    empty.textContent = Array.isArray(activeEnabledRoutes)
       ? "選択中の路線に該当するバス停がありません。"
       : "該当するバス停がありません。";
     container.appendChild(empty);
@@ -1109,9 +1261,14 @@ function requestGps({ isStartup = false } = {}) {
   const applyFallback = () => {
     state.gps = null;
     if (!(isStartup && state.userSelectedDuringLoad)) {
-      const fallbackStop = resolveFallbackStop(state.settings, state.stopsMap, state.stops);
-      state.anchor = `stop:${fallbackStop}`;
-      state.travelModeManual = false;
+      state.anchor = resolveAnchorForMode(
+        state.travelMode,
+        state.settings,
+        state.stopsMap,
+        state.stops,
+        false
+      );
+      state.travelModeManual = true;
     }
     syncAutoContext();
     renderControls();
@@ -1135,9 +1292,19 @@ function requestGps({ isStartup = false } = {}) {
         lng: pos.coords.longitude,
         updatedAt: Date.now(),
       };
-      if (!(isStartup && state.userSelectedDuringLoad)) {
+      if (isStartup && !state.userSelectedDuringLoad && !state.travelModeManual) {
+        const nearest = getNearestStopToCoords(state.gps.lat, state.gps.lng);
+        state.travelMode = inferTravelMode(nearest);
+        state.travelModeManual = true;
+        state.anchor = resolveAnchorForMode(
+          state.travelMode,
+          state.settings,
+          state.stopsMap,
+          state.stops,
+          true
+        );
+      } else if (!isStartup) {
         state.anchor = "gps";
-        state.travelModeManual = false;
       }
       syncAutoContext();
       renderControls();
@@ -1205,16 +1372,33 @@ function populateSettingsDialog() {
     }
   }
   document.getElementById("setting-default-stop").value = state.settings.defaultStop;
-  document.getElementById("setting-target-stop").value = state.settings.targetStop;
+
+  const targetSelect = document.getElementById("setting-target-stop");
+  const goingDest = getModeSettings(state.settings, "to_kyudai").destination;
+  if (targetSelect) {
+    if (goingDest && ![...targetSelect.options].some((opt) => opt.value === goingDest)) {
+      const tempOpt = document.createElement("option");
+      tempOpt.value = goingDest;
+      tempOpt.textContent = goingDest;
+      targetSelect.appendChild(tempOpt);
+    }
+    targetSelect.value = goingDest;
+  }
+
   document.getElementById("setting-next-count").value = String(state.settings.nextCount);
+
+  const routesLegend = document.getElementById("setting-routes-legend");
+  if (routesLegend) {
+    const modeLabel = state.travelMode === "to_station" ? "駅へ" : "九大へ";
+    routesLegend.textContent = `表示する路線（${modeLabel}）`;
+  }
 
   const routesList = document.getElementById("setting-routes-list");
   if (routesList) {
     routesList.textContent = "";
     const availableRoutes = getAvailableRoutes(state.timetable);
-    const enabledSet = Array.isArray(state.settings.enabledRoutes)
-      ? new Set(state.settings.enabledRoutes)
-      : null;
+    const activeEnabledRoutes = getModeSettings(state.settings, state.travelMode).enabledRoutes;
+    const enabledSet = Array.isArray(activeEnabledRoutes) ? new Set(activeEnabledRoutes) : null;
 
     for (const { route, via } of availableRoutes) {
       const label = document.createElement("label");
@@ -1259,16 +1443,17 @@ function setupDialogLightDismissFallback(dialog) {
 function bindEvents() {
   document.getElementById("location-select")?.addEventListener("change", (e) => {
     state.userSelectedDuringLoad = true;
+    state.travelModeManual = true;
     const val = e.target.value;
     state.anchor = val;
-    state.travelModeManual = false;
+    getModeSettings(state.settings, state.travelMode).location = normalizeSavedLocation(val);
+    if (val.startsWith("stop:")) {
+      state.settings.lastStop = val.slice(5);
+    }
+    saveSettings();
     if (val === "gps") {
       requestGps({ isStartup: false });
       return;
-    }
-    if (val.startsWith("stop:")) {
-      state.settings.lastStop = val.slice(5);
-      saveSettings();
     }
     syncAutoContext();
     renderControls();
@@ -1278,6 +1463,7 @@ function bindEvents() {
   document.getElementById("destination-select")?.addEventListener("change", (e) => {
     const val = e.target.value;
     if (!val) return;
+    getModeSettings(state.settings, state.travelMode).destination = val;
     if (state.travelMode === "to_kyudai") {
       state.settings.targetStop = val;
     } else {
@@ -1337,8 +1523,20 @@ function bindEvents() {
 
   document.querySelectorAll("[data-mode]").forEach((btn) => {
     btn.addEventListener("click", () => {
+      state.userSelectedDuringLoad = true;
       state.travelMode = btn.dataset.mode;
       state.travelModeManual = true;
+      state.anchor = resolveAnchorForMode(
+        state.travelMode,
+        state.settings,
+        state.stopsMap,
+        state.stops,
+        Boolean(state.gps)
+      );
+      if (state.anchor === "gps" && !state.gps && !state.gpsLoading && !state.gpsError) {
+        requestGps({ isStartup: false });
+        return;
+      }
       renderControls();
       renderStops({ scrollToFocus: true });
     });
@@ -1379,7 +1577,7 @@ function bindEvents() {
     });
 
     document.getElementById("clear-route-filter-btn")?.addEventListener("click", () => {
-      state.settings.enabledRoutes = null;
+      getModeSettings(state.settings, state.travelMode).enabledRoutes = null;
       saveSettings();
       renderControls();
       renderStops();
@@ -1441,21 +1639,33 @@ function bindEvents() {
       if (allRouteBoxes.length > 0) {
         const selectedRoutes = allRouteBoxes.filter((cb) => cb.checked).map((cb) => cb.value);
         if (selectedRoutes.length === 0) return;
-        state.settings.enabledRoutes =
+        getModeSettings(state.settings, state.travelMode).enabledRoutes =
           selectedRoutes.length === allRouteBoxes.length ? null : selectedRoutes;
       }
 
       const prevDefault = state.settings.defaultStop;
       state.settings.defaultStop = document.getElementById("setting-default-stop").value;
-      state.settings.targetStop = document.getElementById("setting-target-stop").value;
+      const targetStopVal = document.getElementById("setting-target-stop").value;
+      if (targetStopVal) {
+        getModeSettings(state.settings, "to_kyudai").destination = targetStopVal;
+        state.settings.targetStop = targetStopVal;
+      }
       state.settings.nextCount = Number(document.getElementById("setting-next-count").value);
       saveSettings();
 
-      if (!state.gps && (!state.settings.lastStop || state.anchor === `stop:${prevDefault}`)) {
-        state.anchor = `stop:${state.settings.defaultStop}`;
+      const currentSavedLoc = normalizeSavedLocation(
+        getModeSettings(state.settings, state.travelMode).location
+      );
+      if (!currentSavedLoc && !state.gps && state.anchor === `stop:${prevDefault}`) {
+        state.anchor = resolveAnchorForMode(
+          state.travelMode,
+          state.settings,
+          state.stopsMap,
+          state.stops,
+          false
+        );
       }
 
-      state.travelModeManual = false;
       state.periodManual = false;
       syncAutoContext();
       renderControls();
@@ -1486,12 +1696,18 @@ async function init() {
 
   try {
     await loadData(false);
-    const initialStop = resolveFallbackStop(state.settings, state.stopsMap, state.stops);
-    state.anchor = `stop:${initialStop}`;
+    state.anchor = resolveAnchorForMode(
+      state.travelMode,
+      state.settings,
+      state.stopsMap,
+      state.stops,
+      false
+    );
     renderMeta();
     populateLocationSelect();
     populateDestinationSelect(true);
-    syncAutoContext();
+    const { dayType, effectiveMinutes } = getEffectiveContext(state);
+    state.selectedPeriod = selectDefaultPeriod(effectiveMinutes, dayType);
     renderControls();
     renderStops({ scrollToFocus: true });
 
