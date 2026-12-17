@@ -15,9 +15,13 @@
     <div class="header-inner">
       <h1 class="brand-title">九大線</h1>
       <div class="header-right">
-        <button type="button" id="datetime-mode-btn" class="datetime-mode-btn" aria-pressed="false" aria-expanded="false" aria-controls="sim-datetime-panel" title="仮の曜日・時刻を指定して便を確認">
-          <span>現在・平日</span>
-        </button>
+        <div id="header-datetime-bar" class="header-datetime-bar" role="group" aria-label="日時・ダイヤ設定">
+          <button type="button" id="datetime-mode-btn" class="hdr-dt-mode-btn" aria-pressed="false" title="仮モードに切り替え">現在</button>
+          <span class="hdr-dt-sep" aria-hidden="true"></span>
+          <button type="button" id="header-day-btn" class="hdr-dt-day-btn" aria-label="ダイヤ種別を切り替え（平日・土日祝）" title="クリックで平日・土日祝を切り替え">平日</button>
+          <span class="hdr-dt-sep" aria-hidden="true"></span>
+          <input type="time" id="header-time-input" class="hdr-dt-time-input" aria-label="表示する時刻" title="時刻を変更して仮モードで確認">
+        </div>
         <button type="button" id="open-settings-btn" class="icon-btn" aria-label="設定を開く">
           <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
             <circle cx="12" cy="12" r="3"></circle>
@@ -62,24 +66,9 @@
         </div>
       </div>
 
-      <div id="sim-datetime-panel" class="sim-datetime-panel" hidden aria-label="仮の曜日と時刻">
-        <div class="segmented sim-day-seg" role="group" aria-label="仮のダイヤ種別">
-          <button type="button" class="seg-btn" data-sim-day="weekday">平日</button>
-          <button type="button" class="seg-btn" data-sim-day="holiday">土日祝</button>
-        </div>
-        <input type="time" id="sim-time-input" class="sim-time-input" aria-label="仮の時刻">
-        <button type="button" id="reset-sim-btn" class="sim-reset-btn">戻す</button>
-      </div>
-
-      <div id="active-route-filter" class="active-route-filter" hidden aria-label="表示中の路線絞り込み">
-        <div class="active-route-info">
-          <span class="active-route-label">路線</span>
-          <div id="active-route-badges" class="active-route-badges"></div>
-        </div>
-        <div class="active-route-actions">
-          <button type="button" id="edit-route-filter-btn" class="filter-link-btn">変更</button>
-          <button type="button" id="clear-route-filter-btn" class="filter-link-btn">全路線</button>
-        </div>
+      <div id="route-filter-bar" class="route-filter-bar" role="group" aria-label="表示する路線">
+        <span class="route-filter-label">路線</span>
+        <div id="route-toggle-list" class="route-toggle-list"></div>
       </div>
     </section>
 
@@ -127,18 +116,6 @@
           <option value="5">5 本</option>
         </select>
       </div>
-
-      <fieldset class="field-group route-filter-group">
-        <div class="route-filter-header">
-          <legend id="setting-routes-legend" class="field-label">表示する路線</legend>
-          <div class="route-filter-actions">
-            <button type="button" id="routes-select-all-btn" class="route-action-btn">すべて選択</button>
-            <button type="button" id="routes-clear-all-btn" class="route-action-btn">すべて解除</button>
-          </div>
-        </div>
-        <div id="setting-routes-list" class="route-check-grid"></div>
-        <p id="route-filter-error" class="field-error" hidden>1路線以上選択してください</p>
-      </fieldset>
 
       <div class="field-group cache-row">
         <div>

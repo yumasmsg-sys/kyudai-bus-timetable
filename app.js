@@ -43,6 +43,13 @@ const SHORT_VIA_MAP = {
   "4": "学園通（文系）",
 };
 
+const ROUTE_CHIP_LABEL_MAP = {
+  "1": "周船寺",
+  "2": "横浜西",
+  "3": "理系",
+  "4": "文系",
+};
+
 const DEFAULT_MODE_SETTINGS = {
   to_kyudai: {
     location: "",
@@ -190,6 +197,12 @@ export function isJapaneseHoliday(date) {
   return false;
 }
 
+function formatCurrentHHMM(date = new Date()) {
+  const hh = String(date.getHours()).padStart(2, "0");
+  const mm = String(date.getMinutes()).padStart(2, "0");
+  return `${hh}:${mm}`;
+}
+
 export function getEffectiveNow(simTimeStr = null, baseNow = new Date()) {
   if (typeof simTimeStr !== "string" || !/^\d{1,2}:\d{2}$/.test(simTimeStr)) {
     return baseNow;
@@ -296,6 +309,16 @@ export function resolveTargetArrival(tripStopsMap, targetStopSetting = "九大�
     stopName: targetStopSetting,
     shortStop: SHORT_STOP_MAP[targetStopSetting] || targetStopSetting,
   };
+}
+
+export function hasBoardableTripToDestination(departures, tripIndex, targetStop) {
+  if (!Array.isArray(departures) || departures.length === 0) return false;
+  if (!targetStop || !tripIndex) return departures.some((d) => !d.isLast);
+  return departures.some((dep) => {
+    if (dep.isLast) return false;
+    const arrival = resolveTargetArrival(tripIndex.get(dep.tripId), targetStop);
+    return Boolean(arrival && arrival.min > dep.min);
+  });
 }
 
 /**
@@ -789,37 +812,44 @@ function populateDestinationSelect(forceRebuild = false) {
 }
 
 function renderControls() {
-  const { dayType } = getEffectiveContext(state);
+  const now = new Date();
+  const { dayType } = getEffectiveContext(state, now);
   const dayLabel = dayType === "weekday" ? "平日" : "土日祝";
+
+  const dtBar = document.getElementById("header-datetime-bar");
+  if (dtBar) {
+    dtBar.classList.toggle("is-sim", state.simEnabled);
+  }
 
   const modeBtn = document.getElementById("datetime-mode-btn");
   if (modeBtn) {
-    const text = state.simEnabled
-      ? `仮 ${dayLabel} ${state.simTime || "--:--"}`
-      : `現在・${dayLabel}`;
-    const span = modeBtn.querySelector("span");
-    if (span) {
-      span.textContent = text;
-    } else {
-      modeBtn.textContent = text;
-    }
-    modeBtn.classList.toggle("is-active", state.simEnabled);
+    modeBtn.textContent = state.simEnabled ? "仮 ↺" : "現在";
     modeBtn.setAttribute("aria-pressed", String(state.simEnabled));
-    modeBtn.setAttribute("aria-expanded", String(state.simEnabled));
+    modeBtn.title = state.simEnabled
+      ? "現在時刻・今日のダイヤに戻す"
+      : "仮モードに切り替え";
+    modeBtn.setAttribute(
+      "aria-label",
+      state.simEnabled
+        ? "仮モード中（クリックで現在に戻す）"
+        : "現在時刻モード（クリックで仮モードに切り替え）"
+    );
   }
 
-  const simPanel = document.getElementById("sim-datetime-panel");
-  if (simPanel) {
-    simPanel.hidden = !state.simEnabled;
+  const dayBtn = document.getElementById("header-day-btn");
+  if (dayBtn) {
+    dayBtn.textContent = dayLabel;
+    dayBtn.setAttribute("aria-label", `ダイヤ種別：${dayLabel}（クリックで切り替え）`);
   }
 
-  document.querySelectorAll("[data-sim-day]").forEach((btn) => {
-    btn.setAttribute("aria-pressed", String(btn.dataset.simDay === state.simDayType));
-  });
-
-  const simInput = document.getElementById("sim-time-input");
-  if (simInput && state.simTime && simInput.value !== state.simTime) {
-    simInput.value = state.simTime;
+  const timeInput = document.getElementById("header-time-input");
+  if (timeInput) {
+    const displayTime = state.simEnabled
+      ? state.simTime || formatCurrentHHMM(now)
+      : formatCurrentHHMM(now);
+    if (document.activeElement !== timeInput && timeInput.value !== displayTime) {
+      timeInput.value = displayTime;
+    }
   }
 
   document.querySelectorAll("[data-mode]").forEach((btn) => {
@@ -844,21 +874,38 @@ function renderControls() {
 
   populateDestinationSelect();
 
-  const activeFilterBar = document.getElementById("active-route-filter");
-  const badgesContainer = document.getElementById("active-route-badges");
-  if (activeFilterBar && badgesContainer) {
-    const enabled = getModeSettings(state.settings, state.travelMode).enabledRoutes;
-    if (!Array.isArray(enabled) || enabled.length === 0) {
-      activeFilterBar.hidden = true;
-      badgesContainer.textContent = "";
+  const routeFilterBar = document.getElementById("route-filter-bar");
+  const routeToggleList = document.getElementById("route-toggle-list");
+  if (routeFilterBar && routeToggleList) {
+    const availableRoutes = getAvailableRoutes(state.timetable);
+    if (availableRoutes.length === 0) {
+      routeFilterBar.hidden = true;
+      routeToggleList.textContent = "";
     } else {
-      activeFilterBar.hidden = false;
-      badgesContainer.textContent = "";
-      for (const route of enabled) {
+      routeFilterBar.hidden = false;
+      const enabled = getModeSettings(state.settings, state.travelMode).enabledRoutes;
+      const enabledSet = Array.isArray(enabled) && enabled.length > 0 ? new Set(enabled) : null;
+
+      routeToggleList.textContent = "";
+      for (const { route, via } of availableRoutes) {
+        const isEnabled = enabledSet === null || enabledSet.has(route);
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "route-toggle-btn";
+        btn.dataset.route = route;
+        btn.setAttribute("aria-pressed", String(isEnabled));
+        btn.title = `${route}番 ${getViaLabel({ route, via })}`;
+
         const badge = document.createElement("span");
         badge.className = `route-badge ${getRouteBadgeClass(route)}`;
         badge.textContent = route;
-        badgesContainer.appendChild(badge);
+
+        const viaSpan = document.createElement("span");
+        viaSpan.className = "route-toggle-via";
+        viaSpan.textContent = ROUTE_CHIP_LABEL_MAP[route] || getViaLabel({ route, via });
+
+        btn.append(badge, viaSpan);
+        routeToggleList.appendChild(btn);
       }
     }
   }
@@ -1174,6 +1221,8 @@ function renderStops({ scrollToFocus = false } = {}) {
   const anchor = getAnchorCoordinates();
 
   const activeEnabledRoutes = getModeSettings(state.settings, dirKey).enabledRoutes;
+  const tripIndex = getTripIndex(dayType, dirKey);
+  const targetStop = getModeSettings(state.settings, dirKey).destination;
 
   const filtered = state.stops
     .map((stop) => {
@@ -1183,7 +1232,11 @@ function renderStops({ scrollToFocus = false } = {}) {
       const distance = anchor ? haversineMeters(anchor.lat, anchor.lng, stop.lat, stop.lng) : null;
       return { ...stop, deps, boardableCount: boardable.length, distance };
     })
-    .filter((s) => s.boardableCount > 0);
+    .filter(
+      (s) =>
+        s.boardableCount > 0 &&
+        hasBoardableTripToDestination(s.deps, tripIndex, targetStop)
+    );
 
   const list = orderStopsForDirection(filtered, state.timetable.stopsOrder, dirKey);
   const focusStopName = resolveFocusStopName(list, state.anchor);
@@ -1194,7 +1247,7 @@ function renderStops({ scrollToFocus = false } = {}) {
     const empty = document.createElement("p");
     empty.className = "loading-msg";
     empty.textContent = Array.isArray(activeEnabledRoutes)
-      ? "選択中の路線に該当するバス停がありません。"
+      ? "選択中の路線・目的地に該当するバス停がありません。"
       : "該当するバス停がありません。";
     container.appendChild(empty);
     return;
@@ -1238,6 +1291,27 @@ function renderStops({ scrollToFocus = false } = {}) {
     card.appendChild(details);
     container.appendChild(card);
   });
+
+  if (targetStop) {
+    const destCard = document.createElement("article");
+    destCard.className = "stop-card is-destination-stop";
+    destCard.dataset.stopName = targetStop;
+    destCard.dataset.destinationCard = "1";
+
+    const destHeader = document.createElement("div");
+    destHeader.className = "stop-header";
+
+    const destTitle = document.createElement("h3");
+    destTitle.textContent = targetStop;
+
+    const destBadge = document.createElement("span");
+    destBadge.className = "dest-stop-badge";
+    destBadge.textContent = "目的地";
+
+    destHeader.append(destTitle, destBadge);
+    destCard.appendChild(destHeader);
+    container.appendChild(destCard);
+  }
 
   if (scrollToFocus && focusStopName) {
     scrollToStopCard(focusStopName);
@@ -1349,18 +1423,6 @@ async function checkForTimetableUpdate() {
   }
 }
 
-function updateRouteFilterValidation() {
-  const routesList = document.getElementById("setting-routes-list");
-  const errorEl = document.getElementById("route-filter-error");
-  const saveBtn = document.getElementById("save-settings-btn");
-  if (!routesList) return;
-
-  const checkedCount = routesList.querySelectorAll('input[type="checkbox"]:checked').length;
-  const isInvalid = checkedCount === 0;
-  if (errorEl) errorEl.hidden = !isInvalid;
-  if (saveBtn) saveBtn.disabled = isInvalid;
-}
-
 function populateSettingsDialog() {
   const defaultStopSelect = document.getElementById("setting-default-stop");
   if (defaultStopSelect && defaultStopSelect.options.length === 0) {
@@ -1386,43 +1448,6 @@ function populateSettingsDialog() {
   }
 
   document.getElementById("setting-next-count").value = String(state.settings.nextCount);
-
-  const routesLegend = document.getElementById("setting-routes-legend");
-  if (routesLegend) {
-    const modeLabel = state.travelMode === "to_station" ? "駅へ" : "九大へ";
-    routesLegend.textContent = `表示する路線（${modeLabel}）`;
-  }
-
-  const routesList = document.getElementById("setting-routes-list");
-  if (routesList) {
-    routesList.textContent = "";
-    const availableRoutes = getAvailableRoutes(state.timetable);
-    const activeEnabledRoutes = getModeSettings(state.settings, state.travelMode).enabledRoutes;
-    const enabledSet = Array.isArray(activeEnabledRoutes) ? new Set(activeEnabledRoutes) : null;
-
-    for (const { route, via } of availableRoutes) {
-      const label = document.createElement("label");
-      label.className = "route-check-item";
-
-      const checkbox = document.createElement("input");
-      checkbox.type = "checkbox";
-      checkbox.name = "enabledRoutes";
-      checkbox.value = route;
-      checkbox.checked = enabledSet === null || enabledSet.has(route);
-
-      const badge = document.createElement("span");
-      badge.className = `route-badge ${getRouteBadgeClass(route)}`;
-      badge.textContent = route;
-
-      const viaSpan = document.createElement("span");
-      viaSpan.className = "route-check-via";
-      viaSpan.textContent = getViaLabel({ route, via });
-
-      label.append(checkbox, badge, viaSpan);
-      routesList.appendChild(label);
-    }
-    updateRouteFilterValidation();
-  }
 }
 
 function setupDialogLightDismissFallback(dialog) {
@@ -1478,9 +1503,7 @@ function bindEvents() {
       const now = new Date();
       const realCtx = getServiceContext(now, "auto");
       state.simDayType = realCtx.dayType;
-      const hh = String(now.getHours()).padStart(2, "0");
-      const mm = String(now.getMinutes()).padStart(2, "0");
-      state.simTime = `${hh}:${mm}`;
+      state.simTime = formatCurrentHHMM(now);
       state.simEnabled = true;
     } else {
       state.simEnabled = false;
@@ -1491,35 +1514,36 @@ function bindEvents() {
     renderStops();
   });
 
-  document.querySelectorAll("[data-sim-day]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      state.simDayType = btn.dataset.simDay;
-      state.periodManual = false;
-      syncAutoContext();
-      renderControls();
-      renderStops();
-    });
+  document.getElementById("header-day-btn")?.addEventListener("click", () => {
+    const now = new Date();
+    if (!state.simEnabled) {
+      state.simTime = formatCurrentHHMM(now);
+      const realDay = getServiceContext(now, "auto").dayType;
+      state.simDayType = realDay === "weekday" ? "holiday" : "weekday";
+      state.simEnabled = true;
+    } else {
+      state.simDayType = state.simDayType === "weekday" ? "holiday" : "weekday";
+    }
+    state.periodManual = false;
+    syncAutoContext();
+    renderControls();
+    renderStops();
   });
 
-  const handleSimTimeChange = (e) => {
+  const handleHeaderTimeChange = (e) => {
     if (!e.target.value) return;
+    if (!state.simEnabled) {
+      state.simDayType = getServiceContext(new Date(), "auto").dayType;
+      state.simEnabled = true;
+    }
     state.simTime = e.target.value;
-    state.simEnabled = true;
     state.periodManual = false;
     syncAutoContext();
     renderControls();
     renderStops();
   };
-  document.getElementById("sim-time-input")?.addEventListener("input", handleSimTimeChange);
-  document.getElementById("sim-time-input")?.addEventListener("change", handleSimTimeChange);
-
-  document.getElementById("reset-sim-btn")?.addEventListener("click", () => {
-    state.simEnabled = false;
-    state.periodManual = false;
-    syncAutoContext();
-    renderControls();
-    renderStops();
-  });
+  document.getElementById("header-time-input")?.addEventListener("input", handleHeaderTimeChange);
+  document.getElementById("header-time-input")?.addEventListener("change", handleHeaderTimeChange);
 
   document.querySelectorAll("[data-mode]").forEach((btn) => {
     btn.addEventListener("click", () => {
@@ -1571,34 +1595,30 @@ function bindEvents() {
       dialog.showModal();
     });
 
-    document.getElementById("edit-route-filter-btn")?.addEventListener("click", () => {
-      populateSettingsDialog();
-      dialog.showModal();
-    });
+    document.getElementById("route-toggle-list")?.addEventListener("click", (e) => {
+      const btn = e.target.closest("button[data-route]");
+      if (!btn) return;
+      const route = btn.dataset.route;
+      const available = getAvailableRoutes(state.timetable).map((r) => r.route);
+      const modeSettings = getModeSettings(state.settings, state.travelMode);
+      const currentSet = new Set(
+        Array.isArray(modeSettings.enabledRoutes) && modeSettings.enabledRoutes.length > 0
+          ? modeSettings.enabledRoutes
+          : available
+      );
 
-    document.getElementById("clear-route-filter-btn")?.addEventListener("click", () => {
-      getModeSettings(state.settings, state.travelMode).enabledRoutes = null;
+      if (currentSet.has(route)) {
+        if (currentSet.size <= 1) return;
+        currentSet.delete(route);
+      } else {
+        currentSet.add(route);
+      }
+
+      const nextRoutes = available.filter((r) => currentSet.has(r));
+      modeSettings.enabledRoutes = nextRoutes.length === available.length ? null : nextRoutes;
       saveSettings();
       renderControls();
       renderStops();
-    });
-
-    document.getElementById("setting-routes-list")?.addEventListener("change", () => {
-      updateRouteFilterValidation();
-    });
-
-    document.getElementById("routes-select-all-btn")?.addEventListener("click", () => {
-      document.querySelectorAll('#setting-routes-list input[type="checkbox"]').forEach((cb) => {
-        cb.checked = true;
-      });
-      updateRouteFilterValidation();
-    });
-
-    document.getElementById("routes-clear-all-btn")?.addEventListener("click", () => {
-      document.querySelectorAll('#setting-routes-list input[type="checkbox"]').forEach((cb) => {
-        cb.checked = false;
-      });
-      updateRouteFilterValidation();
     });
 
     document.getElementById("close-settings-x")?.addEventListener("click", () => {
@@ -1632,16 +1652,6 @@ function bindEvents() {
       const rv = dialog.returnValue;
       dialog.returnValue = "";
       if (rv !== "save") return;
-
-      const allRouteBoxes = [
-        ...document.querySelectorAll('#setting-routes-list input[type="checkbox"]'),
-      ];
-      if (allRouteBoxes.length > 0) {
-        const selectedRoutes = allRouteBoxes.filter((cb) => cb.checked).map((cb) => cb.value);
-        if (selectedRoutes.length === 0) return;
-        getModeSettings(state.settings, state.travelMode).enabledRoutes =
-          selectedRoutes.length === allRouteBoxes.length ? null : selectedRoutes;
-      }
 
       const prevDefault = state.settings.defaultStop;
       state.settings.defaultStop = document.getElementById("setting-default-stop").value;
