@@ -1200,13 +1200,26 @@ function renderReturnCardBody(card, stop, dirData, dayType, effectiveMinutes) {
 function scrollToStopCard(stopName) {
   if (!stopName) return;
   requestAnimationFrame(() => {
-    const cards = document.querySelectorAll("#stops-container .stop-card");
-    const targetCard = [...cards].find((c) => c.dataset.stopName === stopName);
+    const container = document.getElementById("stops-container");
+    if (container) {
+      container.style.paddingBottom = "";
+    }
+    const cards = [...document.querySelectorAll("#stops-container .stop-card")];
+    const targetCard = cards.find((c) => !c.dataset.destinationCard && c.dataset.stopName === stopName);
     if (!targetCard) return;
+    if (targetCard === cards[0]) {
+      window.scrollTo({ top: 0, behavior: "auto" });
+      return;
+    }
     const headerH = document.querySelector(".app-header")?.getBoundingClientRect().height || 0;
     const controlsH = document.querySelector(".top-controls")?.getBoundingClientRect().height || 0;
-    const top = targetCard.getBoundingClientRect().top + window.scrollY - (headerH + 8 + controlsH + 10);
-    window.scrollTo({ top: Math.max(0, top), behavior: "auto" });
+    const stickyOffset = headerH + 8 + controlsH + 10;
+    const desiredScrollY = Math.max(0, targetCard.getBoundingClientRect().top + window.scrollY - stickyOffset);
+    const maxScrollY = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
+    if (container && desiredScrollY > maxScrollY) {
+      container.style.paddingBottom = `${Math.ceil(desiredScrollY - maxScrollY)}px`;
+    }
+    window.scrollTo({ top: desiredScrollY, behavior: "auto" });
   });
 }
 
@@ -1244,6 +1257,7 @@ function renderStops({ scrollToFocus = false } = {}) {
   container.textContent = "";
 
   if (list.length === 0) {
+    container.style.paddingBottom = "";
     const empty = document.createElement("p");
     empty.className = "loading-msg";
     empty.textContent = Array.isArray(activeEnabledRoutes)
@@ -1495,7 +1509,7 @@ function bindEvents() {
       state.settings.returnTargetStop = val;
     }
     saveSettings();
-    renderStops();
+    renderStops({ scrollToFocus: true });
   });
 
   document.getElementById("datetime-mode-btn")?.addEventListener("click", () => {
@@ -1511,7 +1525,7 @@ function bindEvents() {
     state.periodManual = false;
     syncAutoContext();
     renderControls();
-    renderStops();
+    renderStops({ scrollToFocus: true });
   });
 
   document.getElementById("header-day-btn")?.addEventListener("click", () => {
@@ -1527,7 +1541,7 @@ function bindEvents() {
     state.periodManual = false;
     syncAutoContext();
     renderControls();
-    renderStops();
+    renderStops({ scrollToFocus: true });
   });
 
   const handleHeaderTimeChange = (e) => {
@@ -1540,7 +1554,7 @@ function bindEvents() {
     state.periodManual = false;
     syncAutoContext();
     renderControls();
-    renderStops();
+    renderStops({ scrollToFocus: true });
   };
   document.getElementById("header-time-input")?.addEventListener("input", handleHeaderTimeChange);
   document.getElementById("header-time-input")?.addEventListener("change", handleHeaderTimeChange);
@@ -1571,7 +1585,7 @@ function bindEvents() {
       state.selectedPeriod = btn.dataset.period;
       state.periodManual = true;
       renderControls();
-      renderStops();
+      renderStops({ scrollToFocus: true });
     });
   });
 
@@ -1618,7 +1632,7 @@ function bindEvents() {
       modeSettings.enabledRoutes = nextRoutes.length === available.length ? null : nextRoutes;
       saveSettings();
       renderControls();
-      renderStops();
+      renderStops({ scrollToFocus: true });
     });
 
     document.getElementById("close-settings-x")?.addEventListener("click", () => {
